@@ -336,7 +336,7 @@ WeaponCategoryVocation = {
     [19] = 2,   -- Distance: Paladin
     [20] = 1,   -- Swords: Knight
     [21] = 12,  -- Wands/Rods: Sorcerer + Druid
-    [27] = 16,  -- Fist: Monk
+    [27] = 17,  -- Fist: Knight + Monk (Knight Claws 2026-11-21: fist is the knight's fourth melee skill)
 }
 
 -- Types that use percentage format

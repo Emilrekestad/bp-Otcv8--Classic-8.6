@@ -66,7 +66,10 @@ MarketCategoryWeapons = {
   [MarketCategory.Clubs] = { slots = {255, InventorySlotOther, InventorySlotLeft} },
   [MarketCategory.DistanceWeapons] = { slots = {255, InventorySlotOther, InventorySlotLeft} },
   [MarketCategory.Swords] = { slots = {255, InventorySlotOther, InventorySlotLeft} },
-  [MarketCategory.WandsRods] = { slots = {255, InventorySlotOther, InventorySlotLeft} }
+  [MarketCategory.WandsRods] = { slots = {255, InventorySlotOther, InventorySlotLeft} },
+  -- 25 = fist weapons (Knight Claws 2026-11-21). Keyed by Unknown1 on purpose: game_proficiency
+  -- sets MarketCategory.FistWeapons = 27 for its own Tibia.dat category.
+  [MarketCategory.Unknown1] = { slots = {255, InventorySlotOther, InventorySlotLeft} }
 }
 
 MarketCategoryStrings = {
@@ -95,7 +98,7 @@ MarketCategoryStrings = {
   [22] = 'Premium Scrolls',
   [23] = 'Tibia Coins',
   [24] = 'Creature Products',
-  [25] = 'Unknown 1',
+  [25] = 'Fist Weapons',
   [26] = 'Unknown 2',
   [27] = 'Stash Retrieve',
   [28] = 'Unknown 3',

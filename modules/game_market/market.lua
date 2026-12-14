@@ -1296,6 +1296,7 @@ function Market.updateCategories()
 	for i = MarketCategory.Ammunition, MarketCategory.WandsRods do
 		subCategoryList:addOption(getMarketCategoryName(i))
 	end
+	subCategoryList:addOption(getMarketCategoryName(MarketCategory.Unknown1)) -- Fist Weapons
 
 	categoryList:addOption(getMarketCategoryName(255))
 	categoryList:setCurrentOption(getMarketCategoryName(MarketCategory.First))

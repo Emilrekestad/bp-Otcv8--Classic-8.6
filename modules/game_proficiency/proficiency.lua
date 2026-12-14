@@ -14,6 +14,7 @@ if not WeaponProficiency then
     WeaponProficiency.itemListScroll = nil
     WeaponProficiency.vocationWarning = nil
     WeaponProficiency.warningWindow = nil
+    WeaponProficiency.accessWindow = nil
     WeaponProficiency.button = nil
 
     WeaponProficiency.itemList = {}
@@ -81,6 +82,8 @@ WeaponProficiency.listCapacity = WeaponProficiency.listCapacity or 0
 WeaponProficiency.listMinWidgets = WeaponProficiency.listMinWidgets or 0
 WeaponProficiency.listMaxWidgets = WeaponProficiency.listMaxWidgets or 0
 WeaponProficiency.offset = WeaponProficiency.offset or 0
+
+local PROFICIENCY_ACCESS_OPCODE = 146
 
 local function getNumericCall(obj, methodName)
     if not obj or not obj[methodName] then
@@ -155,6 +158,19 @@ local function vocationBit(vocation)
     return 2 ^ (vocation - 1)
 end
 
+-- Knight Claws 2026-11-21: Tibia.dat still marks fist weapons (market category 27) as Monk only.
+-- The server makes them knight weapons, so for that category the category mask
+-- (WeaponCategoryVocation[27]) decides, not the dat's restriction.
+local function restrictVocationOf(marketData)
+    if not marketData then
+        return 0
+    end
+    if marketData.category == 27 then
+        return 0
+    end
+    return marketData.restrictVocation or 0
+end
+
 local function vocationRestrictionMatches(restrictVocation, playerVocation)
     if not restrictVocation or restrictVocation == 0 then
         return true
@@ -192,7 +208,7 @@ local function getVocationWarningDecision(marketData, thingType)
     local playerBit = vocationBit(playerVocation)
     local category = marketData and marketData.category or nil
     local requiredMask = WeaponCategoryVocation and WeaponCategoryVocation[category] or 0
-    local restrictVocation = marketData and marketData.restrictVocation or 0
+    local restrictVocation = restrictVocationOf(marketData)
     local minimumLevel = getNumericCall(thingType, "getMinimumLevel")
     if minimumLevel == 0 and marketData and marketData.requiredLevel then
         minimumLevel = tonumber(marketData.requiredLevel) or 0
@@ -240,6 +256,9 @@ function init()
         onWeaponProficiency = onWeaponProficiency,
         onWeaponProficiencyExperience = onWeaponProficiencyExperience
     })
+
+    ProtocolGame.registerExtendedOpcode(PROFICIENCY_ACCESS_OPCODE, onWeaponProficiencyAccess)
+    WeaponProficiency.accessOpcodeRegistered = true
 end
 
 function terminate()
@@ -255,6 +274,11 @@ function terminate()
         onWeaponProficiencyExperience = onWeaponProficiencyExperience
     })
 
+    if WeaponProficiency.accessOpcodeRegistered then
+        ProtocolGame.unregisterExtendedOpcode(PROFICIENCY_ACCESS_OPCODE)
+        WeaponProficiency.accessOpcodeRegistered = false
+    end
+
     if WeaponProficiency.window then
         WeaponProficiency.window:destroy()
         WeaponProficiency.window = nil
@@ -263,6 +287,11 @@ function terminate()
     if WeaponProficiency.warningWindow then
         WeaponProficiency.warningWindow:destroy()
         WeaponProficiency.warningWindow = nil
+    end
+
+    if WeaponProficiency.accessWindow then
+        WeaponProficiency.accessWindow:destroy()
+        WeaponProficiency.accessWindow = nil
     end
 end
 
@@ -278,6 +307,37 @@ local function setProficiencyButtonState(state)
     elseif WeaponProficiency.button.setOn then
         WeaponProficiency.button:setOn(state)
     end
+end
+
+function onWeaponProficiencyAccess(protocol, opcode, buffer)
+    if buffer ~= 'bao_locked' then
+        return
+    end
+
+    WeaponProficiency.allProficiencyRequested = false
+    cancelAutoSelect()
+
+    if WeaponProficiency.window then
+        WeaponProficiency.window:hide()
+    end
+    setProficiencyButtonState(false)
+
+    local function closeAccessWindow()
+        if WeaponProficiency.accessWindow then
+            WeaponProficiency.accessWindow:destroy()
+            WeaponProficiency.accessWindow = nil
+        end
+    end
+
+    if WeaponProficiency.accessWindow then
+        WeaponProficiency.accessWindow:raise()
+        WeaponProficiency.accessWindow:focus()
+        return
+    end
+
+    WeaponProficiency.accessWindow = displayGeneralBox(tr('Weapon Proficiency'),
+        tr("Weapon Proficiency is learned from Old Man Bao.\n\nPurchase permanent access from Bao's shop for 600 Favors. Any weapon progress you earn while the feature is locked is kept."),
+        {{ text = tr('Ok'), callback = closeAccessWindow }}, closeAccessWindow)
 end
 
 local function createProficiencyButton()
@@ -511,6 +571,11 @@ function onGameEnd()
 
     if WeaponProficiency.window then
         WeaponProficiency.window:hide()
+    end
+
+    if WeaponProficiency.accessWindow then
+        WeaponProficiency.accessWindow:destroy()
+        WeaponProficiency.accessWindow = nil
     end
 
     if WeaponProficiency.button then
@@ -2322,7 +2387,7 @@ function WeaponProficiency:applyVocationFilter(items)
     local filteredItems = {}
 
     for _, item in ipairs(items) do
-        local restrictVocation = item.marketData and item.marketData.restrictVocation or 0
+        local restrictVocation = restrictVocationOf(item.marketData)
         local category = item.marketData and item.marketData.category or nil
 
         if restrictVocation and restrictVocation ~= 0 then

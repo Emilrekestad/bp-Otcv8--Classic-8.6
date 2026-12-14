@@ -835,6 +835,12 @@ function ProficiencyData:getWeaponProfessionType(displayItem, thingType, marketD
         end
     end
 
+    -- Knight Claws 2026-11-21: fist weapons (category 27) are knight weapons and use the
+    -- knight table, same as the server (proficiency.lua getExperienceTable).
+    if marketData.category == 27 then
+        return "knight"
+    end
+
     -- Check for knight vocation restriction
     -- restrictVocation can be a number (bitmask) or a table
     if marketData.restrictVocation then
