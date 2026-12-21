@@ -147,6 +147,11 @@ void Graphics::checkDepthSupport()
 
 void Graphics::checkForError(const std::string& function, const std::string& file, int line)
 {
+#if defined(__EMSCRIPTEN__) && defined(NDEBUG)
+    // In a browser glGetError waits for the graphics process: over half of the
+    // work of a frame went into it. The browser console shows GL errors anyway.
+    return;
+#endif
     auto error = glGetError();
     if (error != GL_NO_ERROR) {
 #ifndef NDEBUG

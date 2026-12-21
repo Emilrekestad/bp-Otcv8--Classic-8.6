@@ -406,6 +406,25 @@ void GraphicalApplication::webPoll()
     g_clock.update();
 }
 
+// The browser calls once per screen refresh, which can be 120 times a second.
+// Keep to the player's own limit, and to 60 on a phone or tablet to save battery.
+bool GraphicalApplication::webSkipFrame()
+{
+    static ticks_t next = 0;
+    int limit = m_maxFps;
+    if (isMobile())
+        limit = limit > 0 ? std::min<int>(limit, 60) : 60;
+    if (limit <= 0)
+        return false;
+
+    const ticks_t now = stdext::micros();
+    const ticks_t interval = 1000000 / limit;
+    if (now + 1500 < next)
+        return true;
+    next = std::max<ticks_t>(next + interval, now);
+    return false;
+}
+
 // One turn of what run() splits over two threads: game logic, then drawing.
 void GraphicalApplication::webFrame()
 {
@@ -414,6 +433,9 @@ void GraphicalApplication::webFrame()
         EM_ASM({ Module.onGameExit && Module.onGameExit(); });
         return;
     }
+
+    if (webSkipFrame())
+        return;
 
     m_iteration += 1;
     m_processingFrames.addFrame();

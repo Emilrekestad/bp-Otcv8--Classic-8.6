@@ -35,9 +35,17 @@
   var editor = document.getElementById('editor');
   var running = false;
 
+  // Canvas pixels for each CSS pixel. On a computer whole steps are left to the
+  // browser: a Retina Mac draws a quarter of the pixels, and the windows keep the
+  // size they have in the normal client.
+  function renderScale() {
+    var ratio = window.devicePixelRatio || 1;
+    return mobile ? Math.min(ratio, 2) : ratio / Math.max(1, Math.floor(ratio));
+  }
+
   var Module = window.Module = {
     canvas: canvas,
-    renderScale: Math.min(window.devicePixelRatio || 1, 2),
+    renderScale: renderScale(),
     arguments: mobile ? ['-mobile'] : [],
     gameSocketUrl: function (port) {
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base.pathname + 'ws/' + port;

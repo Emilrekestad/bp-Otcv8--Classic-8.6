@@ -43,6 +43,7 @@ location /play/ {
     alias /var/www/backpackot/play/;
     types { text/html html; text/javascript js; application/wasm wasm; application/zip zip; }
     default_type application/octet-stream;
+    gzip_static on;
     add_header Cache-Control "no-cache";
 }
 location /play/sprites/ {

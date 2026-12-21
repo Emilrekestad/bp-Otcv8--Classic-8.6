@@ -7,7 +7,8 @@
 #                  tree, NOT the release tree: LuaJIT bytecode cannot run here)
 # <things folder>  the folder that holds 860/Tibia.dat, .spr and .otfi
 #
-# Needs: emcc (Emscripten 4.0 or newer), cmake, ninja, python3, curl, patch.
+# Needs: emcc (Emscripten 4.0 or newer), cmake, ninja, curl, patch, python3
+# with Pillow.
 set -euo pipefail
 
 web=$(cd "$(dirname "$0")" && pwd)
@@ -48,3 +49,4 @@ python3 "$web/tools/split_spr.py" "$things/860/Tibia.spr" "$work/things/860/Tibi
 python3 "$web/tools/package_data.py" "$client" "$work/things" "$out/data.zip"
 cp "$work"/obj/backpackot.{js,wasm} "$out/"
 cp "$web/shell.html" "$out/index.html"
+gzip -9nkf "$out/backpackot.js" "$out/backpackot.wasm"  # for nginx's gzip_static

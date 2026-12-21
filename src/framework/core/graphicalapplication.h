@@ -42,6 +42,7 @@ public:
     void runInBrowser();
     void webFrame();
     void webPoll();
+    bool webSkipFrame();
 #endif
     void poll();
     void pollGraphics();

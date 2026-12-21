@@ -6,12 +6,37 @@
 The things folder holds 860/Tibia.dat, 860/Tibia.otfi and the small 860/Tibia.spr
 index that split_spr.py writes. The updater and the test modules stay out: the
 page always loads the newest build.
+
+Everybody waits for this file before the first picture, so big pictures are
+saved with 256 colours (about a third of the size, the window art is untouched).
 """
+import io
 import os
 import sys
 import zipfile
 
+from PIL import Image
+
 SKIP_MODULES = {"updater", "crash_reporter", "test_html", "test_rmlui", "test_rmlui2"}
+
+
+BIG_PICTURE = 60 * 1024
+
+
+def content(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if not path.endswith(".png") or len(data) < BIG_PICTURE:
+        return data
+    picture = Image.open(io.BytesIO(data))
+    if picture.mode not in ("RGB", "RGBA"):
+        return data
+    small = io.BytesIO()
+    if picture.mode == "RGBA" and picture.getextrema()[3][0] == 255:
+        picture = picture.convert("RGB")
+    method = Image.Quantize.FASTOCTREE if picture.mode == "RGBA" else Image.Quantize.MEDIANCUT
+    picture.quantize(256, method=method, dither=Image.Dither.FLOYDSTEINBERG).save(small, "PNG", optimize=True)
+    return min(data, small.getvalue(), key=len)
 
 
 def files(client, things):
@@ -38,8 +63,7 @@ def main():
         for path, name in sorted(files(client, things), key=lambda f: f[1]):
             info = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))  # same input, same zip
             info.compress_type = zipfile.ZIP_DEFLATED
-            with open(path, "rb") as f:
-                archive.writestr(info, f.read())
+            archive.writestr(info, content(path))
             count += 1
     print("%d files, %.1f MB" % (count, os.path.getsize(out) / 1e6))
 
