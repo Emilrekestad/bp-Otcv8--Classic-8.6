@@ -39,6 +39,10 @@ public:
         return it->second;
     }
 
+#ifdef __EMSCRIPTEN__
+    void finishDownload(const std::string& path, const HttpResult_ptr& result, const std::string& checksum);
+#endif
+
     void setUserAgent(const std::string& userAgent)
     {
         m_userAgent = userAgent;

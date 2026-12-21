@@ -69,6 +69,14 @@ inline bool luavalue_cast(int index, int64& v) { double d; bool r = luavalue_cas
 inline int push_luavalue(uint64 v) { push_luavalue((double)v); return 1; }
 inline bool luavalue_cast(int index, uint64& v) { double d; bool r = luavalue_cast(index, d); v = d; return r; }
 
+#ifdef __EMSCRIPTEN__
+// 32 bit wasm: long is its own type, none of the fixed width ones above
+inline int push_luavalue(long v) { push_luavalue((double)v); return 1; }
+inline bool luavalue_cast(int index, long& v) { double d; bool r = luavalue_cast(index, d); v = d; return r; }
+inline int push_luavalue(unsigned long v) { push_luavalue((double)v); return 1; }
+inline bool luavalue_cast(int index, unsigned long& v) { double d; bool r = luavalue_cast(index, d); v = d; return r; }
+#endif
+
 // string
 int push_luavalue(const char* cstr);
 int push_luavalue(const std::string& str);

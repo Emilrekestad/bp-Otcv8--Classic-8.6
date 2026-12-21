@@ -32,7 +32,7 @@
 #include <queue>
 #include <regex>
 
-#if !defined(ANDROID)
+#if !defined(ANDROID) && !defined(__EMSCRIPTEN__)
 #include <boost/process.hpp>
 #endif
 #include <locale>
@@ -69,7 +69,7 @@ void ResourceManager::terminate()
 }
 
 bool ResourceManager::launchCorrect(const std::string& product, const std::string& app) { // curently works only on windows
-#if !defined(ANDROID)
+#if !defined(ANDROID) && !defined(__EMSCRIPTEN__)
     auto init_path = m_binaryPath.parent_path();
     init_path /= INIT_FILENAME;
     if (std::filesystem::exists(init_path)) // debug version
@@ -782,7 +782,7 @@ void ResourceManager::updateData(const std::set<std::string>& files, bool reMoun
 
 void ResourceManager::updateExecutable(std::string fileName)
 {
-#if defined(ANDROID)
+#if defined(ANDROID) || defined(__EMSCRIPTEN__)
     g_logger.fatal("Executable cannot be updated on android or in free version");
 #else
     if (fileName.size() <= 2) {

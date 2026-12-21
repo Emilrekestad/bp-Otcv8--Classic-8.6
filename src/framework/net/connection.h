@@ -67,6 +67,11 @@ public:
     ConnectionPtr asConnection() { return static_self_cast<Connection>(); }
 
 protected:
+#ifdef __EMSCRIPTEN__
+    // connection_web.cpp: the same byte stream carried by a WebSocket
+    void deliver();
+    void fail(const boost::system::error_code& error);
+#else
     void internal_connect(asio::ip::basic_resolver<asio::ip::tcp>::iterator endpointIterator);
     void internal_write();
     void onResolve(const boost::system::error_code& error, asio::ip::tcp::resolver::iterator endpointIterator);
@@ -76,11 +81,24 @@ protected:
     void onRecv(const boost::system::error_code& error, size_t recvSize);
     void onTimeout(const boost::system::error_code& error);
     void handleError(const boost::system::error_code& error);
+#endif
 
     std::function<void()> m_connectCallback;
     ErrorCallback m_errorCallback;
     RecvCallback m_recvCallback;
 
+#ifdef __EMSCRIPTEN__
+    enum class ReadMode { None, Exact, Until, Some };
+
+    int m_socketId = 0;
+    ReadMode m_readMode = ReadMode::None;
+    size_t m_readBytes = 0;
+    std::string m_readUntil;
+    std::string m_received;
+    std::string m_pendingWrite;
+    ticks_t m_readStart = 0;
+    static std::map<int, Connection*> m_sockets;
+#else
     asio::steady_timer m_readTimer;
     asio::steady_timer m_writeTimer;
     asio::steady_timer m_delayedWriteTimer;
@@ -90,6 +108,7 @@ protected:
     static std::list<std::shared_ptr<asio::streambuf>> m_outputStreams;
     std::shared_ptr<asio::streambuf> m_outputStream;
     asio::streambuf m_inputStream;
+#endif
     bool m_connected;
     bool m_connecting;
     boost::system::error_code m_error;

@@ -8,22 +8,115 @@
 #ifndef __EMSCRIPTEN__
 #include "session.h"
 #include "websocket.h"
+#else
+#include <emscripten.h>
 #endif
 
 Http g_http;
 
+#ifdef __EMSCRIPTEN__
+// The browser does the request (web/shell.html must be served from the site, or
+// the site must allow the page's origin). kind: 0 get, 1 post, 2 download.
+EM_JS(void, web_http_request, (int id, int kind, const char* url, const char* body, int bodySize, const char* headers, int timeout), {
+    const options = { method: kind == 1 ? 'POST' : 'GET', headers: {} };
+    UTF8ToString(headers).split('\n').forEach(function(line) {
+        const at = line.indexOf(':');
+        if (at > 0) options.headers[line.slice(0, at)] = line.slice(at + 1);
+    });
+    if (kind == 1) options.body = HEAPU8.slice(body, body + bodySize);
+    const abort = new AbortController();
+    options.signal = abort.signal;
+    const timer = setTimeout(function() { abort.abort(); }, timeout * 1000);
+    const requests = Module.httpRequests || (Module.httpRequests = {});
+    requests[id] = abort;
+    const done = function(bytes, status, error) {
+        clearTimeout(timer);
+        delete requests[id];
+        const data = _malloc(bytes.length + 1);
+        HEAPU8.set(bytes, data);
+        const message = stringToNewUTF8(error);
+        _web_http_done(id, status, data, bytes.length, message);
+        _free(message);
+        _free(data);
+    };
+    fetch(UTF8ToString(url), options).then(function(response) {
+        return response.arrayBuffer().then(function(buffer) {
+            done(new Uint8Array(buffer), response.status, response.ok ? '' : 'HTTP error ' + response.status);
+        });
+    }).catch(function(e) {
+        done(new Uint8Array(0), 0, e.name == 'AbortError' ? 'Timeout' : 'Connection failed');
+    });
+});
+
+EM_JS(void, web_http_cancel, (int id), {
+    const request = Module.httpRequests && Module.httpRequests[id];
+    if (request) request.abort();
+});
+
+struct WebRequest {
+    int kind;
+    std::string path;
+    HttpResult_ptr result;
+};
+static std::map<int, WebRequest> g_webRequests;
+
+static void startWebRequest(int id, int kind, const std::string& url, const std::string& body, const std::string& path, int timeout, const std::map<std::string, std::string>& headers)
+{
+    std::string headerLines;
+    for (const auto& header : headers)
+        headerLines += header.first + ":" + header.second + "\n";
+    g_webRequests[id] = { kind, path, std::make_shared<HttpResult>(url, id) };
+    web_http_request(id, kind, url.c_str(), body.data(), body.size(), headerLines.c_str(), timeout);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void web_http_done(int id, int status, const uint8_t* data, int size, const char* error)
+{
+    auto it = g_webRequests.find(id);
+    if (it == g_webRequests.end())
+        return;
+    const WebRequest request = it->second;
+    g_webRequests.erase(it);
+    HttpResult_ptr result = request.result;
+    result->status = status;
+    result->body.assign(data, data + size);
+    result->size = size;
+    result->progress = 100;
+    result->finished = true;
+    result->error = error;
+    g_dispatcher.addEventEx("Http::web", [request, result] {
+        const std::string body(result->body.begin(), result->body.end());
+        if (request.kind == 2)
+            g_http.finishDownload(request.path, result, g_crypt.crc32(body, false));
+        else
+            g_lua.callGlobalField("g_http", request.kind == 1 ? "onPost" : "onGet", result->operationId, result->url, result->error, body);
+    });
+}
+
+void Http::finishDownload(const std::string& path, const HttpResult_ptr& result, const std::string& checksum)
+{
+    if (result->error.empty())
+        m_downloads[!path.empty() && path[0] == '/' ? path.substr(1) : path] = result;
+    g_lua.callGlobalField("g_http", "onDownload", result->operationId, result->url, result->error, path, checksum, result);
+}
+#endif
+
 void Http::init() {
     m_working = true;
+#ifndef __EMSCRIPTEN__
     m_thread = std::thread([&] {
         m_ios.run();
     });
+#endif
 }
 
 void Http::terminate() {
     if (!m_working)
         return;
     m_working = false;
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+    g_webRequests.clear();
+    return;
+#else
     for (auto& ws : m_websockets) {
         ws.second->close();
     }
@@ -44,6 +137,10 @@ int Http::get(const std::string& url, int timeout, const std::map<std::string, s
         timeout = DefaultTimeout;
     int operationId = m_operationId++;
 
+#ifdef __EMSCRIPTEN__
+    startWebRequest(operationId, 0, url, "", "", timeout, headers);
+    return operationId;
+#endif
     boost::asio::post(m_ios, [&, url, timeout, operationId, headers] {
         auto request = std::make_shared<HttpRequest>(url, headers, timeout);
         auto result = std::make_shared<HttpResult>(url, operationId);
@@ -78,6 +175,10 @@ int Http::post(const std::string& url, const std::string& data, int timeout, con
     }
 
     int operationId = m_operationId++;
+#ifdef __EMSCRIPTEN__
+    startWebRequest(operationId, 1, url, data, "", timeout, headers);
+    return operationId;
+#endif
     boost::asio::post(m_ios, [&, url, data, timeout, operationId, headers] {
         auto request = std::make_shared<HttpRequest>(url, headers, data, timeout);
         auto result = std::make_shared<HttpResult>(url, operationId);
@@ -107,6 +208,10 @@ int Http::download(const std::string& url, std::string path, int timeout, const 
         timeout = DefaultTimeout;
 
     int operationId = m_operationId++;
+#ifdef __EMSCRIPTEN__
+    startWebRequest(operationId, 2, url, "", path, timeout, headers);
+    return operationId;
+#endif
     boost::asio::post(m_ios, [&, url, path, timeout, operationId, headers] {
         auto request = std::make_shared<HttpRequest>(url, headers, timeout);
         auto result = std::make_shared<HttpResult>(url, operationId);
@@ -215,6 +320,9 @@ bool Http::cancel(int id) {
             session->cancel();
         }
     });
+#else
+    g_webRequests.erase(id);
+    web_http_cancel(id);
 #endif
     return true;
 }

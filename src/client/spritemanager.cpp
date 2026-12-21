@@ -33,6 +33,10 @@
 
 #include <algorithm>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 SpriteManager g_sprites;
 
 namespace
@@ -60,6 +64,9 @@ bool SpriteManager::loadSpr(std::string file)
     m_loaded = false;
     m_isHdMod = false;
     m_spritesFile = nullptr;
+#ifdef __EMSCRIPTEN__
+    m_chunks.clear();
+#endif
     m_sprites.clear();
     m_cachedData.clear();
     clearImageCache();
@@ -318,6 +325,9 @@ void SpriteManager::unload()
     m_loaded = false;
     m_isHdMod = false;
     m_spritesFile = nullptr;
+#ifdef __EMSCRIPTEN__
+    m_chunks.clear();
+#endif
     m_sprites.clear();
     m_cachedData.clear();
     clearImageCache();
@@ -442,6 +452,16 @@ bool SpriteManager::loadCasualSpr(std::string file)
             }
             m_spritesFile = nullptr;
         }
+#ifdef __EMSCRIPTEN__
+        else if (m_signature == *((uint32_t*)"WSPR")) { // index of a split .spr
+            m_signature = m_spritesFile->getU32();
+            m_spritesCount = m_spritesFile->getU32();
+            m_chunkSprites = m_spritesFile->getU32();
+            m_chunks.clear();
+            m_chunks.resize((m_spritesCount + m_chunkSprites - 1) / m_chunkSprites);
+            m_spritesFile = nullptr;
+        }
+#endif
         else {
             m_spritesCount = g_game.getFeature(Otc::GameSpritesU32) ? m_spritesFile->getU32() : m_spritesFile->getU16();
             m_spritesOffset = m_spritesFile->tell();
@@ -540,25 +560,35 @@ ImagePtr SpriteManager::getSpriteImageCasual(int id)
             return image;
         }
 
-        if (id == 0 || !m_spritesFile)
+        FileStreamPtr spritesFile = m_spritesFile;
+        uint32 addressOffset = ((id - 1) * 4) + m_spritesOffset;
+#ifdef __EMSCRIPTEN__
+        if (!m_chunks.empty()) {
+            if (id > m_spritesCount || !areSpritesReady({ id }))
+                return nullptr;
+            spritesFile = m_chunks[(id - 1) / m_chunkSprites].file;
+            addressOffset = ((id - 1) % m_chunkSprites) * 4;
+        }
+#endif
+        if (id == 0 || !spritesFile)
             return nullptr;
 
-        m_spritesFile->seek(((id - 1) * 4) + m_spritesOffset);
+        spritesFile->seek(addressOffset);
 
-        uint32 spriteAddress = m_spritesFile->getU32();
+        uint32 spriteAddress = spritesFile->getU32();
 
         // no sprite? return an empty texture
         if (spriteAddress == 0)
             return nullptr;
 
-        m_spritesFile->seek(spriteAddress);
+        spritesFile->seek(spriteAddress);
 
         // color key
-        m_spritesFile->getU8();
-        m_spritesFile->getU8();
-        m_spritesFile->getU8();
+        spritesFile->getU8();
+        spritesFile->getU8();
+        spritesFile->getU8();
 
-        uint16 pixelDataSize = m_spritesFile->getU16();
+        uint16 pixelDataSize = spritesFile->getU16();
 
         auto image = std::make_shared<Image>(Size(m_baseSpriteSize, m_baseSpriteSize));
 
@@ -569,21 +599,21 @@ ImagePtr SpriteManager::getSpriteImageCasual(int id)
 
         // decompress pixels
         while (read < pixelDataSize && writePos < spriteDataSize) {
-            uint16 transparentPixels = m_spritesFile->getU16();
-            uint16 coloredPixels = m_spritesFile->getU16();
+            uint16 transparentPixels = spritesFile->getU16();
+            uint16 coloredPixels = spritesFile->getU16();
 
             writePos += transparentPixels * 4;
 
             if (useAlpha) {
-                m_spritesFile->read(&pixels[writePos], std::min<uint16>(coloredPixels * 4, spriteDataSize - writePos));
+                spritesFile->read(&pixels[writePos], std::min<uint16>(coloredPixels * 4, spriteDataSize - writePos));
                 writePos += coloredPixels * 4;
                 read += 4 + (4 * coloredPixels);
             }
             else {
                 for (int i = 0; i < coloredPixels && writePos < spriteDataSize; i++) {
-                    pixels[writePos + 0] = m_spritesFile->getU8();
-                    pixels[writePos + 1] = m_spritesFile->getU8();
-                    pixels[writePos + 2] = m_spritesFile->getU8();
+                    pixels[writePos + 0] = spritesFile->getU8();
+                    pixels[writePos + 1] = spritesFile->getU8();
+                    pixels[writePos + 2] = spritesFile->getU8();
                     pixels[writePos + 3] = 0xFF;
                     writePos += 4;
                 }
@@ -598,6 +628,63 @@ ImagePtr SpriteManager::getSpriteImageCasual(int id)
         return nullptr;
     }
 }
+
+#ifdef __EMSCRIPTEN__
+EM_JS(void, web_request_sprites, (int chunk), {
+    fetch(Module.spriteChunkUrl(chunk)).then(function(response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.arrayBuffer();
+    }).then(function(buffer) {
+        const bytes = new Uint8Array(buffer);
+        const data = _malloc(bytes.length);
+        HEAPU8.set(bytes, data);
+        _web_sprites_done(chunk, data, bytes.length);
+        _free(data);
+    }).catch(function() {
+        _web_sprites_done(chunk, 0, 0);
+    });
+});
+
+extern "C" EMSCRIPTEN_KEEPALIVE void web_sprites_done(int chunk, const uint8* data, int size)
+{
+    g_sprites.onSpriteChunk(chunk, data, size);
+}
+
+bool SpriteManager::areSpritesReady(const std::vector<int>& ids)
+{
+    if (m_chunks.empty())
+        return true;
+
+    bool ready = true;
+    for (const int id : ids) {
+        if (id <= 0 || id > m_spritesCount)
+            continue;
+        const int index = (id - 1) / m_chunkSprites;
+        SpriteChunk& chunk = m_chunks[index];
+        if (chunk.file)
+            continue;
+        ready = false;
+        if (!chunk.requested && stdext::millis() >= chunk.retryAt) {
+            chunk.requested = true;
+            web_request_sprites(index);
+        }
+    }
+    return ready;
+}
+
+void SpriteManager::onSpriteChunk(int index, const uint8* data, int size)
+{
+    if (index < 0 || index >= (int)m_chunks.size())
+        return;
+    SpriteChunk& chunk = m_chunks[index];
+    chunk.requested = false;
+    if (size < m_chunkSprites * 4) {
+        chunk.retryAt = stdext::millis() + 3000;
+        return;
+    }
+    chunk.file = std::make_shared<FileStream>("sprites", std::string((const char*)data, size));
+}
+#endif
 
 ImagePtr SpriteManager::getSpriteImageHd(int id)
 {

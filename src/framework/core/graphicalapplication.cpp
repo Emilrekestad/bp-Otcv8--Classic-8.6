@@ -48,6 +48,10 @@
 #include <framework/sound/soundmanager.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <framework/rmlui/rmluimanager.h>
 
 GraphicalApplication g_app;
@@ -148,6 +152,13 @@ void GraphicalApplication::run()
     m_framebuffer->resize(g_painter->getResolution());
     m_mapFramebuffer = g_framebuffers.createFrameBuffer();
     m_mapFramebuffer->resize(g_painter->getResolution());
+
+#ifdef __EMSCRIPTEN__
+    // The browser owns the loop: it calls webFrame() before each repaint, and
+    // main() never returns.
+    runInBrowser();
+    return;
+#endif
 
     ticks_t lastRender = stdext::micros();
 
@@ -372,6 +383,107 @@ void GraphicalApplication::run()
     m_stopping = false;
     m_running = false;
 }
+
+#ifdef __EMSCRIPTEN__
+void GraphicalApplication::runInBrowser()
+{
+    emscripten_set_main_loop([] { g_app.webFrame(); }, 0, true);
+}
+
+// A hidden tab gets no repaints. Without this the server would drop the player.
+extern "C" EMSCRIPTEN_KEEPALIVE void web_poll()
+{
+    g_app.webPoll();
+}
+
+void GraphicalApplication::webPoll()
+{
+    if (!m_running || m_stopping)
+        return;
+    g_clock.update();
+    poll();
+    pollGraphics();
+    g_clock.update();
+}
+
+// One turn of what run() splits over two threads: game logic, then drawing.
+void GraphicalApplication::webFrame()
+{
+    if (m_stopping) {
+        emscripten_cancel_main_loop();
+        EM_ASM({ Module.onGameExit && Module.onGameExit(); });
+        return;
+    }
+
+    m_iteration += 1;
+    m_processingFrames.addFrame();
+    const ticks_t frameStart = stdext::millis();
+    webPoll();
+
+    const ticks_t renderStart = stdext::millis();
+    g_drawQueue = std::make_shared<DrawQueue>();
+    g_ui.render(Fw::MapBackgroundPane);
+    const std::shared_ptr<DrawQueue> mapQueue = g_drawQueue;
+    g_drawQueue = std::make_shared<DrawQueue>();
+    g_ui.render(Fw::MapForegroundPane);
+    const std::shared_ptr<DrawQueue> mapForegroundQueue = g_drawQueue;
+    g_drawQueue = std::make_shared<DrawQueue>();
+    g_ui.render(Fw::ForegroundPane);
+    const std::shared_ptr<DrawQueue> foregroundQueue = g_drawQueue;
+    g_drawQueue = nullptr;
+    g_graphs[GRAPH_CPU_FRAME_TIME].addValue(stdext::millis() - renderStart);
+
+    g_adaptiveRenderer.newFrame();
+    m_graphicsFrames.addFrame();
+    m_mustRepaint = false;
+
+    g_painter->resetDraws();
+    if (m_scaling > 1.0f) {
+        g_painter->setResolution(g_graphics.getViewportSize() / m_scaling);
+        m_framebuffer->resize(g_painter->getResolution());
+        m_framebuffer->bind();
+    }
+
+    const bool online = mapQueue->hasFrameBuffer();
+    if (online) {
+        m_mapFramebuffer->resize(mapQueue->getFrameBufferSize());
+        m_mapFramebuffer->bind();
+        g_painter->clear(Color::black);
+        mapQueue->draw(DRAW_ALL);
+        m_mapFramebuffer->release();
+    }
+
+    g_painter->clear(Color::alpha);
+    foregroundQueue->draw(DRAW_BEFORE_MAP);
+
+    if (online) {
+        PainterShaderProgramPtr shader = mapQueue->getShader().empty() ? nullptr : g_shaders.getShader(mapQueue->getShader());
+        if (shader) {
+            shader->updateWalkOffset(mapQueue->getWalkOffset());
+            g_painter->setShaderProgram(shader);
+            shader->bindMultiTextures();
+            shader->setCenter(mapQueue->getFrameBufferDest().center());
+            shader->setOffset(mapQueue->getFrameBufferSrc().topLeft());
+        }
+        m_mapFramebuffer->draw(mapQueue->getFrameBufferDest(), mapQueue->getFrameBufferSrc());
+        if (shader)
+            g_painter->resetShaderProgram();
+    }
+    mapForegroundQueue->draw();
+    foregroundQueue->draw(DRAW_AFTER_MAP);
+
+    if (m_scaling > 1.0f) {
+        m_framebuffer->release();
+        g_painter->setResolution(g_graphics.getViewportSize());
+        g_painter->clear(Color::alpha);
+        m_framebuffer->draw(Rect(0, 0, g_painter->getResolution()));
+    }
+
+    g_graphs[GRAPH_GPU_CALLS].addValue(g_painter->calls());
+    g_graphs[GRAPH_GPU_DRAWS].addValue(g_painter->draws());
+    g_graphs[GRAPH_TOTAL_FRAME_TIME].addValue(stdext::millis() - frameStart);
+}
+#endif
 
 void GraphicalApplication::poll() {
     ticks_t start = stdext::millis();

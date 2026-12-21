@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>BackpackOT</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101010; overflow: hidden; overscroll-behavior: none; }
+  body { font: 14px Verdana, Arial, sans-serif; color: #c0c0c0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; outline: none; touch-action: none; image-rendering: pixelated; }
+  #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #101010; text-align: center; padding: 20px; }
+  #track { width: min(320px, 80vw); height: 14px; border: 1px solid #000; background: #2a2a2a; box-shadow: inset 1px 1px 0 #1a1a1a, 0 0 0 1px #5a5a5a; }
+  #bar { width: 0; height: 100%; background: #b08a3c; }
+  #editor { position: fixed; inset: 0 0 auto 0; display: none; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 10px 10px; background: #444; box-shadow: 0 2px 12px #000; }
+  #editor input, #editor textarea { flex: 1; min-width: 0; font-size: 16px; padding: 8px; background: #2a2a2a; color: #eee; border: 1px solid #111; border-radius: 0; }
+  #editor button { font-size: 16px; padding: 0 16px; background: #5a5a5a; color: #eee; border: 1px solid #111; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="BackpackOT game"></canvas>
+<div id="loading"><div id="message">Loading BackpackOT…</div><div id="track"><div id="bar"></div></div></div>
+<form id="editor"></form>
+<script>
+(function () {
+  'use strict';
+  var query = new URLSearchParams(location.search);
+  var base = new URL('.', location.href);
+  // a phone or a tablet; ?mobile=1 and ?mobile=0 force it for testing
+  var mobile = query.has('mobile') ? query.get('mobile') === '1' : matchMedia('(pointer: coarse)').matches;
+  var canvas = document.getElementById('canvas');
+  var message = document.getElementById('message');
+  var bar = document.getElementById('bar');
+  var editor = document.getElementById('editor');
+  var running = false;
+
+  var Module = window.Module = {
+    canvas: canvas,
+    renderScale: Math.min(window.devicePixelRatio || 1, 2),
+    arguments: mobile ? ['-mobile'] : [],
+    gameSocketUrl: function (port) {
+      return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base.pathname + 'ws/' + port;
+    },
+    spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + '.spr'; },
+    print: function (text) { console.log(text); },
+    printErr: function (text) { console.warn(text); },
+    onFatalError: function (text) { stop(text); },
+    onAbort: function () { stop('The game stopped because of an error.'); },
+    onGameExit: function () { stop('You left the game.'); },
+    showTextEditor: showTextEditor,
+    pollHidden: function () { Module._web_poll(); }
+  };
+
+  function stop(text) {
+    running = false;
+    saveSettings();
+    message.textContent = text + ' ';
+    var again = document.createElement('a');
+    again.href = location.href;
+    again.textContent = 'Play again';
+    again.style.color = '#e0b050';
+    message.appendChild(again);
+    document.getElementById('track').style.display = 'none';
+    document.getElementById('loading').style.display = 'flex';
+  }
+
+  // ---- settings: kept in this browser (IndexedDB) ----
+  function saveSettings() {
+    if (Module.FS) Module.FS.syncfs(false, function () {});
+  }
+
+  function download(url, onProgress) {
+    return fetch(url).then(function (response) {
+      if (!response.ok) throw new Error(url + ': HTTP ' + response.status);
+      var total = +response.headers.get('Content-Length') || 0;
+      if (!response.body || !total) return response.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+      var reader = response.body.getReader(), parts = [], got = 0;
+      return (function next() {
+        return reader.read().then(function (r) {
+          if (!r.done) {
+            parts.push(r.value);
+            got += r.value.length;
+            onProgress(got / total);
+            return next();
+          }
+          var all = new Uint8Array(got), at = 0;
+          parts.forEach(function (p) { all.set(p, at); at += p.length; });
+          return all;
+        });
+      })();
+    });
+  }
+
+  var runtimeReady = new Promise(function (resolve) { Module.onRuntimeInitialized = resolve; });
+  var script = document.createElement('script');
+  script.src = 'backpackot.js';
+  script.onerror = function () { stop('Could not load the game.'); };
+  document.head.appendChild(script);
+
+  Promise.all([
+    download('data.zip', function (part) { bar.style.width = Math.round(part * 100) + '%'; }),
+    runtimeReady
+  ]).then(function (loaded) {
+    var FS = Module.FS;
+    FS.mkdirTree('/home/web_user');
+    FS.mount(Module.IDBFS, {}, '/home/web_user');
+    return new Promise(function (resolve) { FS.syncfs(true, function () { resolve(loaded[0]); }); });
+  }).then(function (data) {
+    Module.FS.mkdirTree('/game');
+    Module.FS.writeFile('/game/data.zip', data, { canOwn: true });
+    Module.FS.chdir('/game');
+    listen();
+    running = true;
+    document.getElementById('loading').style.display = 'none';
+    canvas.focus();
+    setInterval(saveSettings, 20000);
+    addEventListener('pagehide', saveSettings);
+    setInterval(function () { if (running && document.hidden) Module._web_poll(); }, 1000);
+    Module.callMain(Module.arguments);
+  }).catch(function (error) {
+    if (error !== 'unwind') {
+      console.error(error);
+      stop('Could not start the game.');
+    }
+  });
+
+  // ---- input ----
+  function modifiers(e) { return (e.ctrlKey || e.metaKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0); }
+  function x(e) { return Math.round(e.clientX * Module.renderScale); }
+  function y(e) { return Math.round(e.clientY * Module.renderScale); }
+  function withText(text, use) {
+    var pointer = Module.stringToNewUTF8(text);
+    use(pointer);
+    Module._free(pointer);
+  }
+  function sendText(text) {
+    // the client's fonts are Windows-1252, one byte for a character
+    var bytes = [];
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      if (code < 256) bytes.push(code);
+    }
+    var pointer = Module._malloc(bytes.length + 1);
+    Module.HEAPU8.set(bytes.concat(0), pointer);
+    Module._web_text(pointer);
+    Module._free(pointer);
+  }
+
+  function listen() {
+    var held = 0;
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    canvas.addEventListener('pointerdown', function (e) {
+      if (!running || e.pointerType === 'touch') return;
+      canvas.focus();
+      canvas.setPointerCapture(e.pointerId);
+      held = e.buttons;
+      Module._web_mouse(1, e.button, x(e), y(e), modifiers(e));
+      e.preventDefault();
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!running || e.pointerType === 'touch') return;
+      Module._web_mouse(0, 0, x(e), y(e), modifiers(e));
+      // a second button pressed while one is held comes as a move
+      [[1, 0], [4, 1], [2, 2]].forEach(function (b) {
+        if ((e.buttons ^ held) & b[0]) Module._web_mouse(e.buttons & b[0] ? 1 : 2, b[1], x(e), y(e), modifiers(e));
+      });
+      held = e.buttons;
+    });
+    canvas.addEventListener('pointerup', function (e) {
+      if (!running || e.pointerType === 'touch') return;
+      held = 0;
+      Module._web_mouse(2, e.button, x(e), y(e), modifiers(e));
+    });
+    canvas.addEventListener('wheel', function (e) {
+      if (!running) return;
+      if (e.deltaY) Module._web_wheel(e.deltaY < 0 ? 1 : 0, x(e), y(e), modifiers(e));
+      e.preventDefault();
+    }, { passive: false });
+
+    var fingers = [null, null, null];
+    function touch(type) {
+      return function (e) {
+        e.preventDefault();
+        if (!running) return;
+        for (var i = 0; i < e.changedTouches.length; i++) {
+          var t = e.changedTouches[i];
+          var slot = fingers.indexOf(type === 1 ? null : t.identifier);
+          if (slot < 0) continue;
+          fingers[slot] = type === 2 ? null : t.identifier;
+          Module._web_touch(type, slot, x(t), y(t));
+        }
+      };
+    }
+    canvas.addEventListener('touchstart', touch(1), { passive: false });
+    canvas.addEventListener('touchmove', touch(0), { passive: false });
+    canvas.addEventListener('touchend', touch(2), { passive: false });
+    canvas.addEventListener('touchcancel', touch(2), { passive: false });
+
+    addEventListener('keydown', function (e) {
+      if (!running || editor.style.display === 'flex' || e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') return; // the paste event below
+      if (!e.repeat) withText(e.code, function (p) { Module._web_key(1, p, modifiers(e)); });
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) sendText(e.key);
+      // a Mac sends no key-up for a letter while Cmd is held
+      if (e.metaKey && e.key !== 'Meta') withText(e.code, function (p) { Module._web_key(0, p, modifiers(e)); });
+      e.preventDefault();
+    });
+    addEventListener('keyup', function (e) {
+      if (!running || editor.style.display === 'flex') return;
+      withText(e.code, function (p) { Module._web_key(0, p, modifiers(e)); });
+    });
+    addEventListener('paste', function (e) {
+      if (!running || editor.style.display === 'flex') return;
+      withText(e.clipboardData.getData('text'), function (p) { Module._web_clipboard(p); });
+      ['KeyV'].forEach(function (code) {
+        withText(code, function (p) { Module._web_key(1, p, 1); });
+        withText(code, function (p) { Module._web_key(0, p, 1); });
+      });
+    });
+    addEventListener('blur', function () { if (running) Module._web_focus(0); });
+    addEventListener('focus', function () { if (running) Module._web_focus(1); });
+    addEventListener('beforeunload', function (e) {
+      if (running && Module.gameSockets && Object.keys(Module.gameSockets.list).length) e.preventDefault();
+    });
+  }
+
+  // ---- phones: a real text field, so the phone's own keyboard opens ----
+  // flags: 1 several lines, 2 password. Runs inside the tap, which iOS requires.
+  function showTextEditor(title, description, text, flags) {
+    editor.textContent = '';
+    var field = document.createElement(flags & 1 ? 'textarea' : 'input');
+    if (flags & 1) field.rows = 5;
+    else field.type = flags & 2 ? 'password' : 'text';
+    field.autocomplete = field.autocapitalize = 'off';
+    field.placeholder = title;
+    field.value = text;
+    var ok = document.createElement('button');
+    ok.textContent = 'OK';
+    editor.append(field, ok);
+    editor.style.display = 'flex';
+    field.focus();
+    editor.onsubmit = function (e) {
+      e.preventDefault();
+      field.blur();
+      editor.style.display = 'none';
+      sendText(field.value);
+    };
+  }
+})();
+</script>
+</body>
+</html>

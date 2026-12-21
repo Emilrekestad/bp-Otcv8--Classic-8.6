@@ -503,8 +503,8 @@ if(FRAMEWORK_GRAPHICS)
         ${CMAKE_CURRENT_LIST_DIR}/platform/win32window.h
         ${CMAKE_CURRENT_LIST_DIR}/platform/x11window.cpp
         ${CMAKE_CURRENT_LIST_DIR}/platform/x11window.h
-        ${CMAKE_CURRENT_LIST_DIR}/platform/sdlwindow.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/platform/sdlwindow.h
+        ${CMAKE_CURRENT_LIST_DIR}/platform/webwindow.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/platform/webwindow.h
 
         # rmlui
         ${CMAKE_CURRENT_LIST_DIR}/rmlui/rmluirenderer.cpp

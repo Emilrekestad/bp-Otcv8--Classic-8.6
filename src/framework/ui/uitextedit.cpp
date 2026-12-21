@@ -862,8 +862,14 @@ bool UITextEdit::onKeyPress(uchar keyCode, int keyboardModifiers, int autoRepeat
 bool UITextEdit::onKeyText(const std::string& keyText)
 {
     if(m_editable) {
-#ifdef ANDROID
-        setText(keyText);
+#if defined(ANDROID) || defined(__EMSCRIPTEN__)
+#ifdef __EMSCRIPTEN__
+        if (!g_app.isMobile()) {
+            appendText(keyText);
+            return true;
+        }
+#endif
+        setText(keyText); // a phone sends the whole text from its editor
         if (m_autoSubmit) {
             InputEvent event;
             event.reset(Fw::KeyDownInputEvent);
@@ -887,6 +893,12 @@ bool UITextEdit::onMousePress(const Point& mousePos, Fw::MouseButton button)
         return true;
 
     if(button == Fw::MouseLeftButton) {
+#ifdef __EMSCRIPTEN__
+        if (m_editable && g_app.isMobile()) {
+            g_window.showTextEditor("", "", m_text, (m_multiline ? 1 : 0) | (m_textHidden ? 2 : 0));
+            return true;
+        }
+#endif
 #ifdef ANDROID
         if (m_editable) {
             g_window.showTextEditor("Edit text", "", m_text, m_multiline ? 1 : 0);

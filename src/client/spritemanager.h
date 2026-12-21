@@ -57,6 +57,14 @@ public:
     void setScaleFactor(int factor);
     int getScaleFactor() { return m_scaleFactor; }
 
+#ifdef __EMSCRIPTEN__
+    // The browser build does not hold the .spr file. It downloads it in chunks
+    // of consecutive sprites (web/tools/split_spr.py) when something needs them.
+    // False means "not here yet": the download has started, ask again later.
+    bool areSpritesReady(const std::vector<int>& ids);
+    void onSpriteChunk(int chunk, const uint8* data, int size);
+#endif
+
 private:
     bool loadCasualSpr(std::string file);
     bool loadCwmSpr(std::string file);
@@ -75,6 +83,15 @@ private:
     int m_spriteSize = 64;
     int m_baseSpriteSize = 32;
     int m_scaleFactor = 2;
+#ifdef __EMSCRIPTEN__
+    struct SpriteChunk {
+        FileStreamPtr file;
+        ticks_t retryAt = 0;
+        bool requested = false;
+    };
+    int m_chunkSprites = 0;
+    std::vector<SpriteChunk> m_chunks;
+#endif
     FileStreamPtr m_spritesFile;
     std::vector<std::vector<uint8_t>> m_sprites;
     std::unordered_map<uint32, std::string> m_cachedData;

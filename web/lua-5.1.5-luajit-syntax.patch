@@ -1,0 +1,180 @@
+diff --git a/src/lbaselib.c b/src/lbaselib.c
+--- a/src/lbaselib.c
++++ b/src/lbaselib.c
+@@ -315,6 +315,11 @@
+ static int luaB_load (lua_State *L) {
+   int status;
+   const char *cname = luaL_optstring(L, 2, "=(load)");
++  if (lua_type(L, 1) == LUA_TSTRING) {  /* as in LuaJIT: load accepts a string */
++    size_t l;
++    const char *s = lua_tolstring(L, 1, &l);
++    return load_aux(L, luaL_loadbuffer(L, s, l, luaL_optstring(L, 2, s)));
++  }
+   luaL_checktype(L, 1, LUA_TFUNCTION);
+   lua_settop(L, 3);  /* function, eventual name, plus one reserved slot */
+   status = lua_load(L, generic_reader, NULL, cname);
+@@ -383,10 +388,14 @@
+ 
+ static int luaB_xpcall (lua_State *L) {
+   int status;
++  int top = lua_gettop(L);
+   luaL_checkany(L, 2);
+-  lua_settop(L, 2);
+-  lua_insert(L, 1);  /* put error function under function to be called */
+-  status = lua_pcall(L, 0, LUA_MULTRET, 1);
++  /* as in LuaJIT, more arguments go to the called function */
++  lua_pushvalue(L, 1);
++  lua_pushvalue(L, 2);
++  lua_replace(L, 1);
++  lua_replace(L, 2);
++  status = lua_pcall(L, top - 2, LUA_MULTRET, 1);
+   lua_pushboolean(L, (status == 0));
+   lua_replace(L, 1);
+   return lua_gettop(L);  /* return status + all results */
+diff --git a/src/lparser.c b/src/lparser.c
+--- a/src/lparser.c
++++ b/src/lparser.c
+@@ -342,6 +342,7 @@
+   fs->nlocvars = 0;
+   fs->nactvar = 0;
+   fs->bl = NULL;
++  fs->ngotos = 0;
+   f->source = ls->source;
+   f->maxstacksize = 2;  /* registers 0/1 are always valid */
+   fs->h = luaH_new(L, 0, 0);
+@@ -357,6 +358,11 @@
+   lua_State *L = ls->L;
+   FuncState *fs = ls->fs;
+   Proto *f = fs->f;
++  if (fs->ngotos > 0) {
++    luaO_pushfstring(L, "%s: no visible label " LUA_QS " after goto",
++      getstr(ls->source), getstr(fs->gotos[0].name));
++    luaD_throw(L, LUA_ERRSYNTAX);
++  }
+   removevars(ls, 0);
+   luaK_ret(fs, 0, 0);  /* final return */
+   luaM_reallocvector(L, f->code, f->sizecode, fs->pc, Instruction);
+@@ -707,6 +713,10 @@
+       }
+       case ':': {  /* `:' NAME funcargs */
+         expdesc key;
++        if (ls->lookahead.token == TK_EOS)
++          luaX_lookahead(ls);
++        if (ls->lookahead.token == ':')
++          return;  /* `::label::' starts the next statement */
+         luaX_next(ls);
+         checkname(ls, &key);
+         luaK_self(fs, v, &key);
+@@ -1268,6 +1278,43 @@
+ }
+ 
+ 
++/*
++** LuaJIT's `goto', forward jumps only: the client scripts use it to skip to
++** the end of a loop body. The jump is patched when the label is reached.
++*/
++static void gotostat (LexState *ls) {
++  FuncState *fs = ls->fs;
++  luaX_next(ls);  /* skip `goto' */
++  if (fs->ngotos >= LUAI_MAXGOTOS)
++    luaX_syntaxerror(ls, "too many pending gotos");
++  fs->gotos[fs->ngotos].name = str_checkname(ls);
++  fs->gotos[fs->ngotos].jump = luaK_jump(fs);
++  fs->ngotos++;
++}
++
++
++static void labelstat (LexState *ls) {
++  FuncState *fs = ls->fs;
++  TString *name;
++  int i, left = 0;
++  luaX_next(ls);
++  checknext(ls, ':');
++  name = str_checkname(ls);
++  checknext(ls, ':');
++  checknext(ls, ':');
++  for (i = 0; i < fs->ngotos; i++) {
++    if (fs->gotos[i].name == name) {
++      luaK_patchtohere(fs, fs->gotos[i].jump);
++      /* the jump may have skipped an inner block's OP_CLOSE */
++      if (fs->bl && !fs->bl->isbreakable) fs->bl->upval = 1;
++    }
++    else
++      fs->gotos[left++] = fs->gotos[i];
++  }
++  fs->ngotos = left;
++}
++
++
+ static int statement (LexState *ls) {
+   int line = ls->linenumber;  /* may be needed for error messages */
+   switch (ls->t.token) {
+@@ -1314,6 +1361,21 @@
+       breakstat(ls);
+       return 1;  /* must be last statement */
+     }
++    case ':': {  /* stat -> `::' NAME `::' */
++      labelstat(ls);
++      return 0;
++    }
++    case TK_NAME: {
++      if (strcmp(getstr(ls->t.seminfo.ts), "goto") == 0) {
++        luaX_lookahead(ls);
++        if (ls->lookahead.token == TK_NAME) {
++          gotostat(ls);
++          return 0;
++        }
++      }
++      exprstat(ls);
++      return 0;
++    }
+     default: {
+       exprstat(ls);
+       return 0;  /* to avoid warnings */
+diff --git a/src/lparser.h b/src/lparser.h
+--- a/src/lparser.h
++++ b/src/lparser.h
+@@ -54,6 +54,15 @@
+ struct BlockCnt;  /* defined in lparser.c */
+ 
+ 
++/* forward `goto' waiting for its label (web build, see web/README.md) */
++#define LUAI_MAXGOTOS	64
++
++typedef struct pendinggoto {
++  TString *name;
++  int jump;
++} pendinggoto;
++
++
+ /* state needed to generate code for a given function */
+ typedef struct FuncState {
+   Proto *f;  /* current function header */
+@@ -72,6 +81,8 @@
+   lu_byte nactvar;  /* number of active local variables */
+   upvaldesc upvalues[LUAI_MAXUPVALUES];  /* upvalues */
+   unsigned short actvar[LUAI_MAXVARS];  /* declared-variable stack */
++  int ngotos;  /* number of elements in `gotos' */
++  pendinggoto gotos[LUAI_MAXGOTOS];
+ } FuncState;
+ 
+ 
+diff --git a/src/lstrlib.c b/src/lstrlib.c
+--- a/src/lstrlib.c
++++ b/src/lstrlib.c
+@@ -798,7 +798,14 @@
+         }
+         case 's': {
+           size_t l;
+-          const char *s = luaL_checklstring(L, arg, &l);
++          const char *s;
++          if (!lua_isstring(L, arg)) {  /* as in LuaJIT: %s takes any value */
++            lua_getglobal(L, "tostring");
++            lua_pushvalue(L, arg);
++            lua_call(L, 1, 1);
++            lua_replace(L, arg);
++          }
++          s = luaL_checklstring(L, arg, &l);
+           if (!strchr(form, '.') && l >= 100) {
+             /* no precision and string is too long to be formatted;
+                keep original string */

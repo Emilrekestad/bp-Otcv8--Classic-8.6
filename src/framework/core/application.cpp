@@ -105,7 +105,9 @@ void Application::init(std::vector<std::string>& args)
     registerLuaFunctions();
 
     // initalize proxy
+#ifndef __EMSCRIPTEN__ // the proxy system needs raw sockets
     g_proxy.init();
+#endif
 }
 
 void Application::deinit()

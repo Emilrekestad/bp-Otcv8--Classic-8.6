@@ -38,6 +38,11 @@ public:
     void deinit();
     void terminate();
     void run();
+#ifdef __EMSCRIPTEN__
+    void runInBrowser();
+    void webFrame();
+    void webPoll();
+#endif
     void poll();
     void pollGraphics();
     void close();

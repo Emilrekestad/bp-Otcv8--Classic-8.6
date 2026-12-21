@@ -37,6 +37,9 @@ void AsyncDispatcher::terminate()
 
 void AsyncDispatcher::spawn_thread()
 {
+#ifdef __EMSCRIPTEN__
+    return; // the browser build is single threaded, see dispatch()
+#endif
     m_running = true;
     m_threads.push_back(std::thread(std::bind(&AsyncDispatcher::exec_loop, this)));
 }

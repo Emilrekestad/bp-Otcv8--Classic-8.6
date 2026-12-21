@@ -20,6 +20,8 @@
  * THE SOFTWARE.
  */
 
+#ifndef __EMSCRIPTEN__ // the browser build uses connection_web.cpp
+
 #include "connection.h"
 
 #include <framework/core/application.h>
@@ -319,3 +321,5 @@ int Connection::getIp()
     g_logger.error("Getting remote ip");
     return 0;
 }
+
+#endif

@@ -758,6 +758,13 @@ const TexturePtr& ThingType::getTexture(int animationPhase)
     int spriteSize = g_sprites.spriteSize();
     TexturePtr& animationPhaseTexture = m_textures[animationPhase];
     if(!animationPhaseTexture) {
+#ifdef __EMSCRIPTEN__
+        // draw nothing until every sprite of this phase has been downloaded
+        const size_t phaseSprites = m_spritesIndex.size() / std::max(1, m_animationPhases);
+        const std::vector<int> needed(m_spritesIndex.begin() + phaseSprites * animationPhase, m_spritesIndex.begin() + phaseSprites * (animationPhase + 1));
+        if (!g_sprites.areSpritesReady(needed))
+            return animationPhaseTexture;
+#endif
         bool useCustomImage = false; 
         if(animationPhase == 0 && !m_customImage.empty())
             useCustomImage = true;

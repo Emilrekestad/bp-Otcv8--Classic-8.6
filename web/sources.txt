@@ -1,0 +1,4 @@
+lua.tar.gz http://archive.ubuntu.com/ubuntu/pool/universe/l/lua5.1/lua5.1_5.1.5.orig.tar.gz 2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333
+physfs.tar.bz2 http://archive.ubuntu.com/ubuntu/pool/universe/libp/libphysfs/libphysfs_3.0.2.orig.tar.bz2 304df76206d633df5360e738b138c94e82ccf086e50ba84f456d3f8432f9f863
+zlib.tar.xz http://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib_1.3.dfsg.orig.tar.xz 5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70
+boost.tar.bz2 https://sourceforge.net/projects/boost/files/boost/1.83.0/boost_1_83_0.tar.bz2/download 6478edfe2f3305127cffe8caf73ea0176c53769f4bf1585be237eb30798c3b8e

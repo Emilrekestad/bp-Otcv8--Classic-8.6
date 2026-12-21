@@ -37,11 +37,45 @@
 #include <openssl/md5.h>
 #include <openssl/bn.h>
 #include <openssl/err.h>
+#else
+#include <boost/multiprecision/cpp_int.hpp>
+#include <boost/uuid/detail/md5.hpp>
+#include <boost/uuid/detail/sha1.hpp>
 #endif
 #include <zlib.h>
 
 static const std::string base64_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 static inline bool is_base64(unsigned char c) { return (isalnum(c) || (c == '+') || (c == '/')); }
+
+#ifdef __EMSCRIPTEN__
+// Public-key RSA only: that is all a client needs to log in.
+static boost::multiprecision::cpp_int g_rsaN, g_rsaE;
+
+// Boost gives both digests as five or four 32 bit words, first byte highest
+// for SHA-1 and in memory order for MD5.
+static std::string hexDigest(const boost::uuids::detail::sha1::digest_type& digest, bool upperCase)
+{
+    std::string result;
+    for (const unsigned int word : digest) {
+        char buffer[9];
+        snprintf(buffer, sizeof(buffer), upperCase ? "%08X" : "%08x", word);
+        result += buffer;
+    }
+    return result;
+}
+
+static std::string hexDigest(const boost::uuids::detail::md5::digest_type& digest, bool upperCase)
+{
+    std::string result;
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&digest);
+    for (size_t i = 0; i < sizeof(digest); ++i) {
+        char buffer[3];
+        snprintf(buffer, sizeof(buffer), upperCase ? "%02X" : "%02x", bytes[i]);
+        result += buffer;
+    }
+    return result;
+}
+#endif
 
 Crypt g_crypt;
 
@@ -247,7 +281,11 @@ std::string Crypt::md5Encode(const std::string& decoded_string, bool upperCase)
     std::transform(result.begin(), result.end(), result.begin(), tolower);
     return result;
 #else
-    return "";
+    boost::uuids::detail::md5 hash;
+    boost::uuids::detail::md5::digest_type digest;
+    hash.process_bytes(decoded_string.data(), decoded_string.size());
+    hash.get_digest(digest);
+    return hexDigest(digest, upperCase);
 #endif
 }
 
@@ -272,7 +310,11 @@ std::string Crypt::sha1Encode(const std::string& decoded_string, bool upperCase)
     std::transform(result.begin(), result.end(), result.begin(), tolower);
     return result;
 #else
-    return "";
+    boost::uuids::detail::sha1 hash;
+    boost::uuids::detail::sha1::digest_type digest;
+    hash.process_bytes(decoded_string.data(), decoded_string.size());
+    hash.get_digest(digest);
+    return hexDigest(digest, upperCase);
 #endif
 }
 
@@ -375,6 +417,9 @@ void Crypt::rsaSetPublicKey(const std::string& n, const std::string& e)
     BN_dec2bn(&be, e.c_str());
     RSA_set0_key(m_rsa, bn, be, nullptr);
 #endif
+#else
+    g_rsaN.assign(n);
+    g_rsaE.assign(e);
 #endif
 }
 
@@ -451,7 +496,18 @@ bool Crypt::rsaEncrypt(unsigned char *msg, int size)
         return false;
     return RSA_public_encrypt(size, msg, msg, m_rsa, RSA_NO_PADDING) != -1;
 #else
-    return false;
+    if (size != rsaGetSize())
+        return false;
+    boost::multiprecision::cpp_int m;
+    boost::multiprecision::import_bits(m, msg, msg + size);
+    if (m >= g_rsaN)
+        return false;
+    const boost::multiprecision::cpp_int c = boost::multiprecision::powm(m, g_rsaE, g_rsaN);
+    std::vector<unsigned char> bytes;
+    boost::multiprecision::export_bits(c, std::back_inserter(bytes), 8);
+    std::fill(msg, msg + size, 0);
+    std::copy(bytes.begin(), bytes.end(), msg + size - bytes.size());
+    return true;
 #endif
 }
 
@@ -471,7 +527,7 @@ int Crypt::rsaGetSize()
 #ifndef __EMSCRIPTEN__
     return RSA_size(m_rsa);
 #else
-    return 0;
+    return g_rsaN == 0 ? 0 : (boost::multiprecision::msb(g_rsaN) + 8) / 8;
 #endif
 }
 

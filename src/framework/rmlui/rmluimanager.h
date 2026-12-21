@@ -1,6 +1,32 @@
 #ifndef RMLUIMANAGER_H
 #define RMLUIMANAGER_H
 
+#ifdef __EMSCRIPTEN__
+// RmlUi is only used by the test modules, which the browser build leaves out.
+#include <string>
+
+namespace Rml { namespace Input { enum KeyIdentifier : int {}; } }
+
+class RmlUiManager {
+public:
+    void init() {}
+    void terminate() {}
+    void update() {}
+    void render() {}
+    void createContext(const std::string&, int, int) {}
+    void processKeyDown(Rml::Input::KeyIdentifier, int) {}
+    void processKeyUp(Rml::Input::KeyIdentifier, int) {}
+    void processTextInput(const std::string&) {}
+    void processMouseMove(int, int, int) {}
+    void processMouseButtonDown(int, int) {}
+    void processMouseButtonUp(int, int) {}
+    void processMouseWheel(float, int) {}
+};
+
+extern RmlUiManager g_rmlui;
+
+#else
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -74,5 +100,7 @@ private:
 };
 
 extern RmlUiManager g_rmlui;
+
+#endif // __EMSCRIPTEN__
 
 #endif

@@ -55,7 +55,9 @@
 #include <framework/graphics/shadermanager.h>
 #include <framework/ui/ui.h>
 #include <framework/input/mouse.h>
+#ifndef __EMSCRIPTEN__
 #include "rmlui/rmluilua.cpp"
+#endif
 #endif
 
 #include <framework/net/server.h>
@@ -915,15 +917,19 @@ void Application::registerLuaFunctions()
     g_lua.registerClass<PainterShaderProgram>();
     g_lua.bindClassMemberFunction<PainterShaderProgram>("addMultiTexture", &PainterShaderProgram::addMultiTexture);
 
+#ifndef __EMSCRIPTEN__
     registerRmlUiLuaFunctions();
+#endif
 #endif
 
     // Server
+#ifndef __EMSCRIPTEN__ // a page cannot listen on a port
     g_lua.registerClass<Server>();
     g_lua.bindClassStaticFunction<Server>("create", &Server::create);
     g_lua.bindClassMemberFunction<Server>("close", &Server::close);
     g_lua.bindClassMemberFunction<Server>("isOpen", &Server::isOpen);
     g_lua.bindClassMemberFunction<Server>("acceptNext", &Server::acceptNext);
+#endif
 
     // Connection
     g_lua.registerClass<Connection>();

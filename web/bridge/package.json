@@ -1,0 +1,9 @@
+{
+  "name": "backpackot-web-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WebSocket to TCP bridge for the browser client",
+  "main": "bridge.js",
+  "scripts": { "start": "node bridge.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}
