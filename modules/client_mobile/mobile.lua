@@ -472,6 +472,7 @@ function watchScreen()
 	local wanted = SCALE
 
 	local windowOpen = false
+	local bossSign = false
 	local characterList = root:getChildById("charactersWindow")
 
 	if characterList and characterList:isVisible() then
@@ -482,10 +483,12 @@ function watchScreen()
 		if child:isVisible() and WINDOWS[child:getClassName()] and child:getId() ~= "minimapMainBig" then
 			windowOpen = true
 			wanted = math.min(wanted, width / (child:getWidth() + 8), height / (child:getHeight() + 8))
+		elseif child:getStyleName() == "BossToast" then
+			bossSign = true
 		end
 	end
 
-	wanted = math.max(1, math.floor(wanted * 20) / 20)
+	wanted = math.max(0.75, math.floor(wanted * 20) / 20)
 
 	if math.abs(wanted - currentScale) > 0.01 then
 		currentScale = wanted
@@ -532,6 +535,9 @@ function watchScreen()
 
 		updateTargets()
 		updateLines()
+
+		-- upright, the sign after a boss kill needs the place of the targets
+		overlay.targets:setOpacity(bossSign and width < height and 0 or 1)
 	end
 end
 

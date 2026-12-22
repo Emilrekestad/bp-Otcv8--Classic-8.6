@@ -30,7 +30,7 @@ except ImportError:
 SKIP_MODULES = {"updater", "crash_reporter", "test_html", "test_rmlui", "test_rmlui2"}
 
 
-BIG_PICTURE = 60 * 1024
+BIG_PICTURE = 24 * 1024
 
 
 def fewer_colours(picture):

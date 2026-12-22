@@ -272,7 +272,7 @@ void GraphicalApplication::run()
         lastRender = stdext::micros() > lastRender + frameDelay * 2 ? stdext::micros() : lastRender + frameDelay;
 
         g_painter->resetDraws();
-        if (m_scaling > 1.0f) {
+        if (m_scaling != 1.0f) {
             AutoStat s(STATS_RENDER, "SetupScaling");
             g_painter->setResolution(g_graphics.getViewportSize() / m_scaling);
             m_framebuffer->resize(g_painter->getResolution());
@@ -355,7 +355,7 @@ void GraphicalApplication::run()
             }
         }
 
-        if (m_scaling > 1.0f) {
+        if (m_scaling != 1.0f) {
             AutoStat s(STATS_RENDER, "DrawScaled");
             m_framebuffer->release();
             g_painter->setResolution(g_graphics.getViewportSize());
@@ -481,7 +481,7 @@ void GraphicalApplication::webFrame()
     m_mustRepaint = false;
 
     g_painter->resetDraws();
-    if (m_scaling > 1.0f) {
+    if (m_scaling != 1.0f) {
         g_painter->setResolution(g_graphics.getViewportSize() / m_scaling);
         m_framebuffer->resize(g_painter->getResolution());
         m_framebuffer->bind();
@@ -515,7 +515,7 @@ void GraphicalApplication::webFrame()
     mapForegroundQueue->draw();
     foregroundQueue->draw(DRAW_AFTER_MAP);
 
-    if (m_scaling > 1.0f) {
+    if (m_scaling != 1.0f) {
         m_framebuffer->release();
         g_painter->setResolution(g_graphics.getViewportSize());
         g_painter->clear(Color::alpha);
@@ -639,6 +639,9 @@ void GraphicalApplication::scale(float value)
     // A phone held sideways is only about 340 page pixels high, but it has two or
     // three screen pixels for each of them: let the interface keep its real size.
     maxScale = std::max<float>(maxScale, 4.0f);
+    const float minScale = 0.75f; // windows wider than the phone
+#else
+    const float minScale = 1.0f;
 #endif
 
     if (m_scaling == value) {
@@ -647,7 +650,7 @@ void GraphicalApplication::scale(float value)
         m_lastScaling = std::max<float>(1.0, std::min<float>(maxScale, value));
     }
 
-    m_scaling = std::max<float>(1.0, std::min<float>(maxScale, value));
+    m_scaling = std::max<float>(minScale, std::min<float>(maxScale, value));
     g_window.setScaling(m_scaling);
 
     g_dispatcher.addEvent([&] {
