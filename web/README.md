@@ -39,21 +39,21 @@ forces touch mode on or off.
 3. nginx:
 
 ```nginx
-location /play/ {
+location ^~ /play/ {
     alias /var/www/backpackot/play/;
     types { text/html html; text/javascript js; application/wasm wasm; application/zip zip; }
     default_type application/octet-stream;
     gzip_static on;
     add_header Cache-Control "no-cache";
 }
-location /play/sprites/ {
+location ^~ /play/sprites/ {
     alias /var/www/backpackot/play/sprites/;
     gzip_static always;
     gunzip on;
     default_type application/octet-stream;
     add_header Cache-Control "public, max-age=604800";
 }
-location /play/ws/ {
+location ^~ /play/ws/ {
     proxy_pass http://127.0.0.1:8088;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
@@ -66,6 +66,6 @@ location /play/ws/ {
 ## Not done yet
 
 - Sound (`-DWEB_SOUND=ON` needs ogg and vorbis).
-- Own layouts for phones and tablets. The old touch mode works, but its walking
-  pad covers the equipment.
+- Phones and tablets have their own screen (`modules/client_mobile`), tried only in
+  simulated sizes. A tablet still gets the phone layout, with more of the map.
 - Tests on a real iPhone, iPad, Android phone and Mac.

@@ -49,4 +49,5 @@ python3 "$web/tools/split_spr.py" "$things/860/Tibia.spr" "$work/things/860/Tibi
 python3 "$web/tools/package_data.py" "$client" "$work/things" "$out/data.zip"
 cp "$work"/obj/backpackot.{js,wasm} "$out/"
 cp "$web/shell.html" "$out/index.html"
+cp "$web/icon.png" "$web/app.webmanifest" "$out/"
 gzip -9nkf "$out/backpackot.js" "$out/backpackot.wasm"  # for nginx's gzip_static

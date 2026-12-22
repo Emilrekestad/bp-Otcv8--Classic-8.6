@@ -50,6 +50,12 @@ public:
     void onTouch(int type, int pointer, const Point& pos);
     void onKey(bool down, const std::string& code, int modifiers);
     void onFocus(bool focused);
+    // A round pad on the screen that follows its own finger, so a player can walk
+    // with one thumb and press buttons with the other. x, y: middle, 0 = no pad.
+    void setTouchPad(int x, int y, int radius) { m_pad = Point(x, y); m_padRadius = radius; if (radius <= 0) m_padFinger = -1; }
+    bool isTouchPadPressed() const { return m_padFinger >= 0; }
+    Point getTouchPadOffset() const { return m_padOffset; }
+    static WebWindow& instance();
     void setClipboardFromPage(const std::string& text) { m_clipboard = text; }
 
 protected:
@@ -61,7 +67,17 @@ private:
     std::unordered_map<std::string, Fw::Key> m_codeMap;
     std::vector<std::string> m_cursors;
     std::string m_clipboard;
-    InputEvent m_multiInputEvent[3];
+    void checkHold();
+    void quickTap(const Point& pos);
+
+    static constexpr int MAX_FINGERS = 5;
+    Point m_pad, m_padOffset, m_fingerStart[MAX_FINGERS];
+    int m_padRadius = 0;
+    int m_padFinger = -1;  // the finger that holds the pad
+    ticks_t m_pressTime = 0;
+    bool m_dragging = false;
+    bool m_held = false;
+    int m_mainFinger = -1; // the finger that acts as the mouse
 };
 
 #endif

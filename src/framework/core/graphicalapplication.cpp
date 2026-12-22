@@ -613,6 +613,11 @@ void GraphicalApplication::scale(float value)
     if (maxScale < 2.0)
         maxScale = 2.0;
     maxScale /= 2;
+#ifdef __EMSCRIPTEN__
+    // A phone held sideways is only about 340 page pixels high, but it has two or
+    // three screen pixels for each of them: let the interface keep its real size.
+    maxScale = std::max<float>(maxScale, 2.0f);
+#endif
 
     if (m_scaling == value) {
         value = m_lastScaling;

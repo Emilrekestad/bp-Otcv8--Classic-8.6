@@ -169,7 +169,9 @@ function init()
 
 	if g_app.isMobile() then
 		healthInfoWindow:close()
-		healthInfoButton:setOn(false)
+		if healthInfoButton then
+			healthInfoButton:setOn(false)
+		end
 	end
 end
 

@@ -60,6 +60,10 @@
 #endif
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <framework/platform/webwindow.h>
+#endif
 #include <framework/net/server.h>
 #include <framework/net/protocol.h>
 #include <framework/http/http.h>
@@ -71,6 +75,14 @@
 void Application::registerLuaFunctions()
 {
     // conversion globals
+#ifdef __EMSCRIPTEN__
+    // for client_mobile: the walk pad, and the edge of the page under a phone's
+    // camera or home bar (0 left, 1 top, 2 right, 3 bottom) in interface pixels
+    g_lua.bindGlobalFunction("webSetPad", [](int x, int y, int radius) { WebWindow::instance().setTouchPad(x, y, radius); });
+    g_lua.bindGlobalFunction("webPadPressed", [] { return WebWindow::instance().isTouchPadPressed(); });
+    g_lua.bindGlobalFunction("webPadOffset", [] { return WebWindow::instance().getTouchPadOffset(); });
+    g_lua.bindGlobalFunction("webInset", [](int side) { return EM_ASM_INT({ return Module.inset ? Module.inset($0) : 0; }, side); });
+#endif
     g_lua.bindGlobalFunction("torect", [](const std::string& v) { return stdext::from_string<Rect>(v); });
     g_lua.bindGlobalFunction("topoint", [](const std::string& v) { return stdext::from_string<Point>(v); });
     g_lua.bindGlobalFunction("tocolor", [](const std::string& v) { return stdext::from_string<Color>(v); });

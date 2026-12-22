@@ -1,0 +1,10 @@
+{
+  "name": "BackpackOT",
+  "short_name": "BackpackOT",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#101010",
+  "theme_color": "#101010",
+  "icons": [{ "src": "icon.png", "sizes": "192x192", "type": "image/png" }]
+}

@@ -78,6 +78,7 @@ void WebWindow::poll()
 {
     updateSize();
     fireKeysPress();
+    checkHold();
 }
 
 void WebWindow::updateSize()
@@ -214,27 +215,40 @@ void WebWindow::onWheel(bool up, const Point& pos, int modifiers)
     m_onInputEvent(m_inputEvent);
 }
 
-// Same rules as AndroidWindow::handleInput: a tap is a left click, a hold of
-// half a second is a right click, a finger that moves drags with the left
-// button. type: 0 move, 1 down, 2 up.
-void WebWindow::onTouch(int type, int pointer, const Point& pos)
+// The finger on the walk pad belongs to the pad. The first other finger is the
+// mouse, with the rules of AndroidWindow::handleInput: a tap is a left click, a
+// hold of half a second is a right click, a finger that moves drags with the left
+// button. A finger that comes while that one is down only taps.
+// type: 0 move, 1 down, 2 up.
+void WebWindow::onTouch(int type, int finger, const Point& pos)
 {
-    if (!m_onInputEvent || pointer < 0 || pointer > 2)
+    if (!m_onInputEvent || finger < 0 || finger >= MAX_FINGERS)
         return;
 
-    static ticks_t pressTime = 0;
-    static bool dragging = false;
-    static Point startPos;
-
-    if (pointer > 0) { // second and third finger
-        if (type == 0)
+    if (type == 1) {
+        const Point offset = pos - m_pad;
+        m_fingerStart[finger] = pos;
+        if (m_padRadius > 0 && m_padFinger < 0 && offset.x * offset.x + offset.y * offset.y <= m_padRadius * m_padRadius) {
+            m_padFinger = finger;
+            m_padOffset = offset;
             return;
-        InputEvent& event = m_multiInputEvent[pointer];
-        event.reset(type == 1 ? Fw::MousePressInputEvent : Fw::MouseReleaseInputEvent);
-        event.mousePos = pos;
-        event.mouseButton = pointer == 1 ? Fw::MouseTouch2 : Fw::MouseTouch3;
-        m_mouseButtonStates[event.mouseButton] = type == 1;
-        m_onInputEvent(event);
+        }
+        if (m_mainFinger < 0)
+            m_mainFinger = finger;
+    }
+
+    if (finger == m_padFinger) {
+        m_padOffset = pos - m_pad;
+        if (type == 2)
+            m_padFinger = -1;
+        return;
+    }
+
+    const Point startPos = m_fingerStart[finger];
+    const bool moved = std::max(std::abs(startPos.x - pos.x), std::abs(startPos.y - pos.y)) > 8;
+    if (finger != m_mainFinger) {
+        if (type == 2 && !moved && !m_dragging)
+            quickTap(pos);
         return;
     }
 
@@ -251,29 +265,64 @@ void WebWindow::onTouch(int type, int pointer, const Point& pos)
         m_onInputEvent(m_inputEvent);
     };
 
-    if (type == 0 && !dragging && std::max(std::abs(startPos.x - pos.x), std::abs(startPos.y - pos.y)) > 8) {
-        dragging = true;
+    if (type == 0 && !m_dragging && !m_held && moved) {
+        m_dragging = true;
         move(startPos);
         button(Fw::MousePressInputEvent, Fw::MouseLeftButton);
     }
     move(pos);
 
     if (type == 1) {
-        pressTime = stdext::millis();
-        startPos = pos;
-        dragging = false;
+        m_pressTime = stdext::millis();
+        m_held = false;
+        m_dragging = false;
         button(Fw::MousePressInputEvent, Fw::MouseTouch);
     } else if (type == 2) {
+        m_mainFinger = -1;
         button(Fw::MouseReleaseInputEvent, Fw::MouseTouch);
-        if (dragging) {
-            dragging = false;
+        if (m_dragging) {
+            m_dragging = false;
             button(Fw::MouseReleaseInputEvent, Fw::MouseLeftButton);
-        } else {
-            const Fw::MouseButton tap = pressTime + 500 < stdext::millis() ? Fw::MouseRightButton : Fw::MouseLeftButton;
-            button(Fw::MousePressInputEvent, tap);
-            button(Fw::MouseReleaseInputEvent, tap);
+        } else if (!m_held) {
+            button(Fw::MousePressInputEvent, Fw::MouseLeftButton);
+            button(Fw::MouseReleaseInputEvent, Fw::MouseLeftButton);
         }
+        // no finger, no pointer: nothing stays highlighted
+        move(Point(-1, -1));
     }
+}
+
+// A finger that stays in one place is the right mouse button.
+void WebWindow::checkHold()
+{
+    if (m_mainFinger < 0 || m_held || m_dragging || !m_onInputEvent || stdext::millis() < m_pressTime + 450)
+        return;
+
+    m_held = true;
+    for (Fw::InputEventType eventType : { Fw::MousePressInputEvent, Fw::MouseReleaseInputEvent }) {
+        m_inputEvent.reset(eventType);
+        m_inputEvent.mouseButton = Fw::MouseRightButton;
+        m_mouseButtonStates[Fw::MouseRightButton] = eventType == Fw::MousePressInputEvent;
+        m_onInputEvent(m_inputEvent);
+    }
+}
+
+void WebWindow::quickTap(const Point& pos)
+{
+    const Point before = m_inputEvent.mousePos;
+    auto send = [&](Fw::InputEventType type, const Point& to) {
+        m_inputEvent.reset(type);
+        m_inputEvent.mouseMoved = to - m_inputEvent.mousePos;
+        m_inputEvent.mousePos = to;
+        m_inputEvent.mouseButton = Fw::MouseLeftButton;
+        if (type != Fw::MouseMoveInputEvent)
+            m_mouseButtonStates[Fw::MouseLeftButton] = type == Fw::MousePressInputEvent;
+        m_onInputEvent(m_inputEvent);
+    };
+    send(Fw::MouseMoveInputEvent, pos);
+    send(Fw::MousePressInputEvent, pos);
+    send(Fw::MouseReleaseInputEvent, pos);
+    send(Fw::MouseMoveInputEvent, before);
 }
 
 void WebWindow::onKey(bool down, const std::string& code, int modifiers)
@@ -302,6 +351,8 @@ void WebWindow::handleTextInput(std::string text)
     m_inputEvent.keyText = text;
     m_onInputEvent(m_inputEvent);
 }
+
+WebWindow& WebWindow::instance() { return window; }
 
 // The page's own listeners call these (web/shell.html).
 extern "C" {

@@ -1,39 +1,223 @@
-UIWidget
-  anchors.fill: parent
+PhoneButton < UIWidget
+  size: 44 44
+  background-color: #2d2d2dcc
+  border: 1 #000000
   focusable: false
-  phantom: true
+  phantom: false
 
-  UIProgressRect
-    id: cursor
-    size: 64 64
-    background: #FF5858
-    percent: 100
-    visible: false
-    x: 0
-    y: 0
-    focusable: false
+  $on:
+    background-color: #5a4a26ee
+    border: 1 #b08a3c
+
+  $pressed:
+    background-color: #555555ee
+
+  UIWidget
+    id: icon
+    anchors.centerIn: parent
+    size: 26 26
+    image-smooth: true
+    phantom: true
+
+PhoneBar < UIWidget
+  size: 230 17
+  background-color: #14141499
+  border: 1 #000000
+  phantom: true
+  focusable: false
+
+  UIWidget
+    id: fill
+    anchors.left: parent.left
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    margin: 1
+    phantom: true
+
+  Label
+    id: value
+    anchors.fill: parent
+    text-align: center
+    font: verdana-11px-rounded
+    color: #ffffff
+    phantom: true
+
+PhoneTarget < UIWidget
+  size: 112 30
+  background-color: #1e1e1ebb
+  border: 1 #000000
+  margin-bottom: 3
+  phantom: false
+  focusable: false
+
+  $on:
+    border: 1 #ff4040
+
+  Label
+    id: name
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.top: parent.top
+    margin: 4 6 0 6
+    height: 14
+    font: verdana-11px-rounded
+    color: #ffffff
     phantom: true
 
   UIWidget
-    id: keypad
-    size: 200 150
+    id: health
+    anchors.left: parent.left
     anchors.bottom: parent.bottom
+    margin: 0 0 4 6
+    height: 4
+    width: 100
+    phantom: true
+
+PhoneChatLine < Label
+  font: verdana-11px-rounded
+  text-align: center
+  text-wrap: true
+  text-auto-resize: true
+  phantom: true
+
+PhoneTile < UIWidget
+  background-color: #3a3a3aee
+  border: 1 #000000
+  focusable: false
+  phantom: false
+
+  $pressed:
+    background-color: #5a4a26ee
+
+  UIWidget
+    id: icon
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.top: parent.top
+    margin-top: 9
+    size: 24 24
+    phantom: true
+
+  Label
+    id: name
+    anchors.left: parent.left
     anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    margin-bottom: 7
+    height: 14
+    text-align: center
+    font: verdana-11px-rounded
+    color: #dfdfdf
+    phantom: true
+
+UIWidget
+  id: phoneOverlay
+  anchors.fill: parent
+  focusable: false
+  phantom: true
+  visible: false
+
+  UIWidget
+    id: status
+    phantom: true
+    focusable: false
+    size: 230 44
+
+    PhoneBar
+      id: health
+      anchors.left: parent.left
+      anchors.top: parent.top
+
+    PhoneBar
+      id: mana
+      anchors.left: parent.left
+      anchors.top: health.bottom
+      margin-top: 2
+
+    PhoneBar
+      id: experience
+      anchors.left: parent.left
+      anchors.top: mana.bottom
+      margin-top: 2
+      height: 5
+
+  UIWidget
+    id: targets
+    phantom: true
+    focusable: false
+    width: 112
+    layout:
+      type: verticalBox
+      fit-children: true
+
+  UIWidget
+    id: pad
+    phantom: true
+    focusable: false
+    size: 144 144
+    image-source: /images/game/mobile/phone_pad
+    image-smooth: true
+
+    UIWidget
+      id: stick
+      anchors.centerIn: parent
+      size: 56 56
+      image-source: /images/game/mobile/phone_stick
+      image-smooth: true
+      phantom: true
+
+  UIWidget
+    id: buttons
+    phantom: true
+    focusable: false
+    size: 191 44
+    layout:
+      type: horizontalBox
+      spacing: 5
+
+    PhoneButton
+      id: attack
+    PhoneButton
+      id: chat
+    PhoneButton
+      id: bag
+    PhoneButton
+      id: menu
+
+  UIMinimap
+    id: map
+    size: 84 84
+    border: 1 #000000
+    color: black
+    draggable: false
+    focusable: false
+
+  UIWidget
+    id: slots
+    phantom: true
+    focusable: false
+    size: 158 158
+
+  UIWidget
+    id: lines
+    phantom: true
+    focusable: false
+    height: 60
+
+  UIWidget
+    id: sheet
     phantom: false
     focusable: false
     visible: false
-    background: #00000044
-    image-source: /images/game/mobile/keypad
-    image-fixed-ratio: true
-    image-rect: 25 0 150 150
-    
+    background-color: #242424f2
+    border: 1 #000000
+
     UIWidget
-      id: pointer
-      size: 49 49
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.horizontalCenter: parent.horizontalCenter
-      image-source: /images/game/mobile/keypad_pointer
-      image-fixed-ratio: true
+      id: tiles
+      anchors.fill: parent
+      margin: 8
       phantom: true
-      focusable: false
-      
+      layout:
+        type: grid
+        cell-size: 96 58
+        cell-spacing: 6
+        flow: true
