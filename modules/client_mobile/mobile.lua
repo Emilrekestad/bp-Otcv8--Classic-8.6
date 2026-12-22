@@ -179,11 +179,18 @@ end
 
 local function big(button, width, height)
 	button:setSize({ width = width, height = height })
-	button:setFont("verdana-bold-11px")
+	button:setFont("Verdana Bold-11px")
 end
 
 -- The login window is always there until the player is in: no menu to go through
 -- first. Same fields and code as on a computer, made for fingers.
+local START_BUTTONS = {
+	["Watch Live"] = "Watch Live",
+	["Access Account"] = "My Account",
+	["Go to Site"] = "Website",
+	["Options"] = "Options"
+}
+
 function startScreen()
 	local root = g_ui.getRootWidget()
 	local login = root:getChildById("enterGame")
@@ -202,7 +209,7 @@ function startScreen()
 	for _, field in ipairs({ account, password }) do
 		field:setHeight(34)
 		field:setMarginTop(-10)
-		field:setFont("verdana-bold-11px")
+		field:setFont("Verdana Bold-11px")
 		field:setPaddingTop(9)
 		field:setPaddingLeft(6)
 	end
@@ -227,13 +234,16 @@ function startScreen()
 
 	bar:setImageSource("")
 
+	-- the home screen moves its logo by itself on a computer
+	background.onGeometryChange = nil
+
 	local shown = 0
 
-	for index, button in ipairs(bar:getChildren()) do
+	for _, button in ipairs(bar:getChildren()) do
 		local text = button:getText()
 
-		-- Enter Game is the login window; Info and Exit Game do nothing useful here
-		if index == 1 or index > 4 then
+		-- the login window is always open, and a page cannot close itself
+		if not START_BUTTONS[text] then
 			button:hide()
 		else
 			button:breakAnchors()
@@ -243,9 +253,7 @@ function startScreen()
 			button:setMarginLeft(shown * 106)
 			big(button, 100, 34)
 
-			if text == "Access Account" then
-				button:setText(tr("My Account"))
-			end
+			button:setText(tr(START_BUTTONS[text]))
 
 			shown = shown + 1
 		end
@@ -257,6 +265,9 @@ function startScreen()
 
 	placeStart()
 end
+
+-- data/images/general/biglogo.png
+local LOGO_WIDTH, LOGO_HEIGHT = 556, 209
 
 function placeStart()
 	if not start or g_game.isOnline() then
@@ -274,6 +285,7 @@ function placeStart()
 	start.key = key
 
 	local logo = start.background.bigLogo
+	local shape = LOGO_HEIGHT / LOGO_WIDTH
 	local upright = height > width
 
 	logo:breakAnchors()
@@ -282,10 +294,10 @@ function placeStart()
 	if upright then
 		local logoWidth = math.min(300, width - 40)
 
-		logo:setSize({ width = logoWidth, height = math.floor(logoWidth * 2 / 3) })
+		logo:setSize({ width = logoWidth, height = math.floor(logoWidth * shape) })
 		logo:addAnchor(AnchorTop, "parent", AnchorTop)
 		logo:addAnchor(AnchorHorizontalCenter, "parent", AnchorHorizontalCenter)
-		logo:setMarginTop(math.max(inset(1) + 8, math.floor(height / 2 - 113 - logoWidth * 2 / 3 - 12)))
+		logo:setMarginTop(math.max(inset(1) + 8, math.floor(height / 2 - 113 - logoWidth * shape - 24)))
 		logo:setMarginLeft(0)
 		start.login:setMarginLeft(0)
 		start.bar:addAnchor(AnchorHorizontalCenter, "parent", AnchorHorizontalCenter)
@@ -296,8 +308,8 @@ function placeStart()
 		-- logo and the row on the left, login on the right
 		local left = inset(0)
 		local half = math.floor((width - left - inset(2)) / 2)
-		local logoWidth = math.min(330, half - 30, math.floor((height - 70) * 1.5))
-		local logoHeight = math.floor(logoWidth * 2 / 3)
+		local logoWidth = math.min(330, half - 30)
+		local logoHeight = math.floor(logoWidth * shape)
 		local top = math.floor((height - logoHeight - 48) / 2)
 
 		logo:setSize({ width = logoWidth, height = logoHeight })
@@ -562,13 +574,16 @@ function layout()
 end
 
 -- These two get their old place back from the style file when their state changes,
--- for example on focus, so this runs again whenever they have moved.
+-- for example on focus. onStyleApply puts them right before the next tap lands;
+-- this also runs now and then for everything else that moves them.
 function placeWindows()
 	if not windowPlaces.console then
 		return
 	end
 
 	for widget, at in pairs({ [interface().getBottomPanel()] = windowPlaces.console, [interface().getRootPanel():getChildById("gameRightPanels")] = windowPlaces.panels }) do
+		widget.onStyleApply = function () place(widget, at[1], at[2], at[3], at[4]) end
+
 		if widget:getX() ~= math.floor(at[1]) or widget:getY() ~= math.floor(at[2]) or widget:getWidth() ~= math.floor(at[3]) or widget:getHeight() ~= math.floor(at[4]) then
 			place(widget, at[1], at[2], at[3], at[4])
 		end

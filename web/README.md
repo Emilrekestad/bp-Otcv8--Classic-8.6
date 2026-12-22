@@ -12,7 +12,8 @@ Firefox 100+ and Safari 15.2+, on Windows, Mac, Linux, Android and iPhone.
 | `CMakeLists.txt`, `build.sh`, `sources.txt` | the build |
 | `shell.html` | the page: loads the files, passes mouse, keys and touch to the client |
 | `tools/split_spr.py` | cuts `Tibia.spr` into small files, downloaded only when needed |
-| `tools/package_data.py` | packs `init.lua`, `data/` and `modules/` into `data.zip` |
+| `tools/package_data.py` | packs `init.lua`, `data/` and `modules/` into `data.zip` (needed before the login) and `rest.zip` (fetched meanwhile) |
+| `tools/first_files.js` | makes the list of files that `data.zip` needs |
 | `bridge/` | WebSocket to TCP bridge (Node), runs next to the game server |
 | `lua-5.1.5-luajit-syntax.patch` | LuaJIT cannot run in a browser; this teaches Lua 5.1 the LuaJIT syntax our scripts use |
 

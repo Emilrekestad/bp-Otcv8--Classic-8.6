@@ -12,8 +12,8 @@ The things folder holds 860/Tibia.dat, 860/Tibia.otfi and the small 860/Tibia.sp
 index that split_spr.py writes. The updater and the test modules stay out: the
 page always loads the newest build.
 
-Big pictures are
-saved with 256 colours (about a third of the size, the window art is untouched).
+Big pictures are saved with 256 colours (about a third of the size, the window
+art is untouched). `pip install imagequant` first: without it they look coarser.
 """
 import io
 import os
@@ -22,25 +22,37 @@ import zipfile
 
 from PIL import Image
 
+try:
+    import imagequant
+except ImportError:
+    imagequant = None
+
 SKIP_MODULES = {"updater", "crash_reporter", "test_html", "test_rmlui", "test_rmlui2"}
 
 
 BIG_PICTURE = 60 * 1024
 
 
+def fewer_colours(picture):
+    if imagequant:
+        return imagequant.quantize_pil_image(picture.convert("RGBA"), dithering_level=0.8, max_colors=256)
+    if picture.mode == "RGBA" and picture.getextrema()[3][0] == 255:
+        picture = picture.convert("RGB")
+    method = Image.Quantize.FASTOCTREE if picture.mode == "RGBA" else Image.Quantize.MEDIANCUT
+    return picture.quantize(256, method=method, dither=Image.Dither.FLOYDSTEINBERG)
+
+
 def content(path):
     with open(path, "rb") as f:
         data = f.read()
-    if not path.endswith(".png") or len(data) < BIG_PICTURE:
+    # pictures for shaders hold numbers, not colours to look at
+    if not path.endswith(".png") or len(data) < BIG_PICTURE or "/images/shaders/" in path:
         return data
     picture = Image.open(io.BytesIO(data))
     if picture.mode not in ("RGB", "RGBA"):
         return data
     small = io.BytesIO()
-    if picture.mode == "RGBA" and picture.getextrema()[3][0] == 255:
-        picture = picture.convert("RGB")
-    method = Image.Quantize.FASTOCTREE if picture.mode == "RGBA" else Image.Quantize.MEDIANCUT
-    picture.quantize(256, method=method, dither=Image.Dither.FLOYDSTEINBERG).save(small, "PNG", optimize=True)
+    fewer_colours(picture).save(small, "PNG", optimize=True)
     return min(data, small.getvalue(), key=len)
 
 
