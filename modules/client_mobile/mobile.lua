@@ -41,8 +41,21 @@ end
 
 -- ------------------------------------------------------------------ start, stop
 
+-- On a computer: letters go to the chat line at once, without a click on it first.
+local function focusChat()
+	scheduleEvent(function ()
+		local field = g_ui.getRootWidget():recursiveGetChildById("consoleTextEdit")
+
+		if g_game.isOnline() and field and field:isVisible() then
+			field:recursiveFocus(ActiveFocusReason)
+		end
+	end, 700)
+end
+
 function init()
 	if not g_app.isMobile() then
+		connect(g_game, { onGameStart = focusChat })
+
 		return
 	end
 

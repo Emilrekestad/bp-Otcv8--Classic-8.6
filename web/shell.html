@@ -108,6 +108,28 @@
     if (Module.FS) Module.FS.syncfs(false, function () {});
   }
 
+  // ---- the second package: what only the game itself needs ----
+  function fetchRest() {
+    var tries = 0;
+    function once() {
+      return download('rest.zip', function () {}).catch(function (error) {
+        if (++tries > 5) throw error;
+        return new Promise(function (resolve) { setTimeout(resolve, 1000 * tries); }).then(once);
+      });
+    }
+    Module.allFiles = once().then(function (data) {
+      Module.FS.writeFile('/game/rest.zip', data, { canOwn: true });
+      withText('/game/rest.zip', function (p) {
+        if (!Module._web_mount(p)) throw new Error('rest.zip is damaged');
+      });
+      Module.allFiles = null;
+    });
+    Module.allFiles.catch(function (error) {
+      console.error(error);
+      stop('Could not load the game.');
+    });
+  }
+
   function download(url, onProgress) {
     return fetch(url).then(function (response) {
       if (!response.ok) throw new Error(url + ': HTTP ' + response.status);
@@ -165,6 +187,7 @@
   });
 
   function start() {
+    fetchRest();
     try {
       Module.callMain(Module.arguments);
     } catch (error) {

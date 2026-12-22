@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Make data.zip for the browser client.
+"""Make data.zip and rest.zip for the browser client.
 
-    package_data.py <client folder> <things folder> <data.zip>
+    package_data.py <client folder> <things folder> <data.zip> [<first files>]
+
+Everybody waits for data.zip before the first picture. rest.zip next to it holds
+what only the game itself needs; the page fetches it while the player logs in.
+<first files> is the list first_files.js writes: what the client opens up to the
+character list. Without it everything goes into data.zip.
 
 The things folder holds 860/Tibia.dat, 860/Tibia.otfi and the small 860/Tibia.spr
 index that split_spr.py writes. The updater and the test modules stay out: the
 page always loads the newest build.
 
-Everybody waits for this file before the first picture, so big pictures are
+Big pictures are
 saved with 256 colours (about a third of the size, the window art is untouched).
 """
 import io
@@ -56,16 +61,30 @@ def files(client, things):
             yield os.path.join(folder, name), "data/things/%s/%s" % (relative, name)
 
 
+# read by name from other files, so always there from the start
+ALWAYS = (".lua", ".otmod", ".otui", ".otml", ".otfont", ".css", ".html", ".rml", ".rcss", ".frag", ".vert")
+
+
 def main():
     client, things, out = sys.argv[1:4]
-    count = 0
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    first = None
+    if len(sys.argv) > 4:
+        with open(sys.argv[4]) as f:
+            first = set(f.read().split("\n"))
+    rest = os.path.join(os.path.dirname(out), "rest.zip")
+    count = [0, 0]
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as now, \
+            zipfile.ZipFile(rest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as later:
         for path, name in sorted(files(client, things), key=lambda f: f[1]):
+            wait = first is not None and name not in first and not name.endswith(ALWAYS)
             info = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))  # same input, same zip
             info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(info, content(path))
-            count += 1
-    print("%d files, %.1f MB" % (count, os.path.getsize(out) / 1e6))
+            (later if wait else now).writestr(info, content(path))
+            count[wait] += 1
+        if not count[1]:
+            later.writestr(zipfile.ZipInfo("data/all.txt", (2020, 1, 1, 0, 0, 0)), "everything is in data.zip\n")
+    for files_in, zipped in zip(count, (out, rest)):
+        print("%s: %d files, %.1f MB" % (os.path.basename(zipped), files_in, os.path.getsize(zipped) / 1e6))
 
 
 if __name__ == "__main__":

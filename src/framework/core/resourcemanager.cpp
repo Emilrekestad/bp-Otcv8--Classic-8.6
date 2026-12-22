@@ -39,6 +39,9 @@
 #include <zlib.h>
 
 #define PHYSFS_DEPRECATED
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <physfs.h>
 #ifndef __EMSCRIPTEN__
 #include <zip.h>
@@ -351,8 +354,24 @@ bool ResourceManager::loadDataFromSelf(bool unmountIfMounted) {
 #ifdef __EMSCRIPTEN__
 // The page's file system takes about as long to say "no such file" as to draw a
 // window, and the client asks for most files in three or four places. What is in
-// the data package never changes while the client runs, so its list is made once.
+// the data package never changes while the client runs, so its list is made once,
+// and once more when the second package is there.
 using PackagedFiles = std::unordered_map<std::string, bool>; // path, is a folder
+static PackagedFiles packagedFiles;
+
+EM_JS(void, web_file_opened, (const char* path), {
+    if (Module.onFileOpened) Module.onFileOpened(UTF8ToString(path)); // web/tools/first_files.js
+});
+
+// The page downloads what the login screen needs first and the rest while the
+// player types. No connection to a server opens before this (connection_web.cpp).
+extern "C" EMSCRIPTEN_KEEPALIVE int web_mount(const char* zip)
+{
+    if (!PHYSFS_mount(zip, NULL, 1))
+        return 0;
+    packagedFiles.clear();
+    return 1;
+}
 
 static PHYSFS_EnumerateCallbackResult listPackaged(void* data, const char* folder, const char* name)
 {
@@ -369,7 +388,6 @@ static PHYSFS_EnumerateCallbackResult listPackaged(void* data, const char* folde
 // nullptr: not a path that belongs to the package
 static const PackagedFiles* packagedFilesFor(const char* path)
 {
-    static PackagedFiles files;
     static const char* folders[] = { "/data/", "/modules/", "/mods/", "/layouts/", "/images/", "/fonts/", "/styles/", "/particles/", "/sounds/", "/locales/", "/cursors/", "/shaders/" };
     // Tibia.spr has its own rules, see spritemanager
     if (strncmp(path, "/data/things/", 13) == 0)
@@ -377,11 +395,11 @@ static const PackagedFiles* packagedFilesFor(const char* path)
     for (const char* folder : folders) {
         if (strncmp(path, folder, strlen(folder)) != 0)
             continue;
-        if (files.empty()) {
+        if (packagedFiles.empty()) {
             for (const char* root : { "/data", "/modules", "/mods", "/layouts" })
-                PHYSFS_enumerate(root, listPackaged, &files);
+                PHYSFS_enumerate(root, listPackaged, &packagedFiles);
         }
-        return &files;
+        return &packagedFiles;
     }
     return nullptr;
 }
@@ -400,7 +418,14 @@ static bool isDirectoryInSearchPath(const char* path)
     const auto it = files->find(path);
     return it != files->end() && it->second;
 }
+
+static PHYSFS_File* openPackaged(const std::string& path)
+{
+    web_file_opened(path.c_str());
+    return PHYSFS_openRead(path.c_str());
+}
 #else
+static PHYSFS_File* openPackaged(const std::string& path) { return PHYSFS_openRead(path.c_str()); }
 static bool existsInSearchPath(const char* path) { return PHYSFS_exists(path); }
 static bool isDirectoryInSearchPath(const char* path) { return PHYSFS_isDirectory(path); }
 #endif
@@ -441,7 +466,7 @@ std::string ResourceManager::readFileContents(const std::string& fileName, bool 
             return std::string(dfile->body.begin(), dfile->body.end());
     }
 
-    PHYSFS_File* file = PHYSFS_openRead(fullPath.c_str());
+    PHYSFS_File* file = openPackaged(fullPath);
     if(!file)
         stdext::throw_exception(stdext::format("unable to open file '%s': %s", fullPath, PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode())));
 
@@ -490,7 +515,7 @@ bool ResourceManager::isFileEncryptedOrCompressed(const std::string& fileName)
     }
 
     if (!fileContent.empty()) {
-        PHYSFS_File* file = PHYSFS_openRead(fullPath.c_str());
+        PHYSFS_File* file = openPackaged(fullPath);
         if (!file)
             stdext::throw_exception(stdext::format("unable to open file '%s': %s", fullPath, PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode())));
 
@@ -550,7 +575,7 @@ FileStreamPtr ResourceManager::openFile(const std::string& fileName, bool dontCa
     if (isFileEncryptedOrCompressed(fullPath) || !dontCache) {
         return std::make_shared<FileStream>(fullPath, readFileContents(fullPath));
     }
-    PHYSFS_File* file = PHYSFS_openRead(fullPath.c_str());
+    PHYSFS_File* file = openPackaged(fullPath);
     if (!file)
         stdext::throw_exception(stdext::format("unable to open file '%s': %s", fullPath, PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode())));
     return std::make_shared<FileStream>(fullPath, file, false);

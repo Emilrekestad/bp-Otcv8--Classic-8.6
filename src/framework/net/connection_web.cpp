@@ -40,7 +40,9 @@ EM_JS(int, web_socket_open, (int port), {
     const sockets = Module.gameSockets || (Module.gameSockets = { next: 1, list: {} });
     const id = sockets.next++;
     const entry = sockets.list[id] = { state: 0, queue: [], ws: null };
-    try {
+    // the game needs all its files; the login screen came up without most of them
+    const open = function() { try {
+        if (sockets.list[id] !== entry) return;
         const ws = entry.ws = new WebSocket(Module.gameSocketUrl(port), 'binary');
         ws.binaryType = 'arraybuffer';
         ws.onopen = function() { entry.state = 1; };
@@ -52,7 +54,9 @@ EM_JS(int, web_socket_open, (int port), {
         ws.onclose = function() { entry.state = entry.state == 0 ? 3 : 2; };
     } catch (e) {
         entry.state = 3;
-    }
+    } };
+    if (Module.allFiles) Module.allFiles.then(open, function() { entry.state = 3; });
+    else open();
     return id;
 });
 
