@@ -262,6 +262,7 @@ function startScreen()
 
 	login:setSize({ width = 300, height = 226 })
 	label1:setMarginTop(11)
+	label1:setText(tr("Email or account:"))
 	label2:setMarginTop(24)
 
 	for _, field in ipairs({ account, password }) do
@@ -294,6 +295,7 @@ function startScreen()
 
 	-- the home screen moves its logo by itself on a computer
 	background.onGeometryChange = nil
+	background:setMarginTop(0)
 
 	local shown = 0
 
