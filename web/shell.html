@@ -151,6 +151,13 @@
 
   // ---- how fast it runs: the engine reports once a second ----
   var speed = { shown: query.has('speed'), start: 0, ping: 0, now: null, seconds: 0, pictures: 0, slow: 0, worst: 0, last: [] };
+  // This phone needs Light Mode: eight very slow seconds in a row, or mostly slow ones
+  // for twenty seconds, as in a crowd that comes and goes.
+  function tooSlow(last) {
+    var below = function (limit) { return function (n) { return n < limit; }; };
+    return (last.length >= 12 && last.slice(-8).every(below(25))) ||
+        (last.length === 30 && last.slice(10).filter(below(45)).length >= 16);
+  }
   function watchSpeed(pictures, work, worst, online) {
     speed.now = [pictures, work, worst];
     if (!online || document.hidden) {
@@ -164,10 +171,8 @@
         speed.worst = Math.max(speed.worst, worst);
         if (pictures < (light ? 25 : 45)) speed.slow++;
       }
-      // twenty slow seconds in a row: this phone needs Light Mode
       if (speed.last.length > 30) speed.last.splice(10, 1);
-      if (mobile && !light && keep('light') !== 'off' && speed.last.length === 30 &&
-          speed.last.slice(10).every(function (n) { return n < 45; })) {
+      if (mobile && !light && keep('light') !== 'off' && tooSlow(speed.last)) {
         lightNews = true;
         setLight(true, 'auto');
         speed.last = [];

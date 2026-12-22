@@ -10,7 +10,9 @@
  * The server must tell players apart (bans, connection limits). Without BRIDGE_IP
  * every player gets a loopback address of their own, 127.x.y.z, made from the real
  * one: the same player always has the same address, and the game server needs no
- * change. The bridge logs which is which. SAME_ADDRESS=1 turns that off. With
+ * change. The game server takes 10 connections from one address, and blocks one that
+ * opens more than 10 in a row, so a family or a school with more players than that
+ * spills over to a second address of its own, then a third. The bridge logs which is which. SAME_ADDRESS=1 turns that off. With
  * BRIDGE_IP=127.0.0.2 the bridge connects from that loopback address and starts
  * each connection with a PROXY protocol v1 line. The game server must have the
  * same address in config.lua: browserBridgeIp = "127.0.0.2".
@@ -18,7 +20,7 @@
  * Settings (environment):
  *   LISTEN=127.0.0.1:8088  GAME_HOST=127.0.0.1  GAME_PORTS=7171,7172
  *   ORIGINS=https://backpackot.com   empty = any origin (tests only)
- *   MAX_PER_IP=10          BRIDGE_IP=127.0.0.2   empty = no PROXY line
+ *   MAX_PER_IP=40          BRIDGE_IP=127.0.0.2   empty = no PROXY line
  *   TRUST_FORWARDED=1      take the address from X-Real-IP (set by nginx)
  */
 const crypto = require('crypto');
@@ -32,10 +34,19 @@ const gameHost = env.GAME_HOST || '127.0.0.1';
 const ports = new Set((env.GAME_PORTS || '7171,7172').split(',').map(Number));
 const [loginPort] = ports;
 const origins = new Set((env.ORIGINS || '').split(',').filter(Boolean));
-const maxPerIp = Number(env.MAX_PER_IP || 10);
+const maxPerIp = Number(env.MAX_PER_IP || 40);
+// Both below the limits of the game server (maxConnectionsPerIP and
+// connectionRateLimitAllowed, 10 each): connections that just closed still count there.
+const OPEN_PER_LOOPBACK = 8;
+const ROW_PER_LOOPBACK = 8;
+const ROW_GAP = 6000; // ms of quiet that end a row, 5000 in connection_rate_limiter.cpp
+// What one real address may open: everybody in a class at once, but no flood.
+const NEW_PER_PLACE = 100;
+const NEW_WINDOW = 10000;
 const HIGH_WATER = 1 << 20;
 
-const perIp = new Map();
+const places = new Map(); // real address: { open, fresh, since }
+const loopbacks = new Map(); // address the game server sees: { open, row, last }
 const wss = new WebSocketServer({
   noServer: true,
   maxPayload: 64 * 1024, // the largest client packet is far below this
@@ -49,12 +60,39 @@ function playerAddress(request) {
   return address.replace(/^::ffff:/, '');
 }
 
-// 127.16.0.0 - 127.255.255.255; the low ones are left for the machine itself. An
-// IPv6 player owns a whole /64, so only that half counts.
-function loopbackFor(ip) {
-  const hash = crypto.createHash('sha256').update(net.isIPv6(ip) ? network64(ip) : ip).digest();
-  return `127.${16 + (hash[0] % 240)}.${hash[1]}.${1 + (hash[2] % 254)}`;
+// 127.16.0.0 - 127.255.255.255; the low ones are left for the machine itself. The
+// first address with room is used, so a few players always get the same one.
+function takeLoopback(place) {
+  const now = Date.now();
+  for (let group = 0; ; group++) {
+    const hash = crypto.createHash('sha256').update(group ? `${place} ${group}` : place).digest();
+    const own = `127.${16 + (hash[0] % 240)}.${hash[1]}.${1 + (hash[2] % 254)}`;
+    const seen = loopbacks.get(own) || { open: 0, row: 0, last: 0 };
+    if (now - seen.last > ROW_GAP) seen.row = 0;
+    if (seen.open >= OPEN_PER_LOOPBACK || seen.row >= ROW_PER_LOOPBACK) continue;
+    seen.open++;
+    seen.row++;
+    seen.last = now;
+    loopbacks.set(own, seen);
+    return own;
+  }
 }
+
+// What this real address has opened, connect() counts it up.
+function placeFor(ip) {
+  const place = net.isIPv6(ip) ? network64(ip) : ip; // an IPv6 player owns a whole /64
+  const now = Date.now();
+  if (!places.has(place)) places.set(place, { place, open: 0, fresh: 0, since: now });
+  const seen = places.get(place);
+  if (now - seen.since > NEW_WINDOW) Object.assign(seen, { fresh: 0, since: now });
+  return seen;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [own, seen] of loopbacks) if (!seen.open && now - seen.last > ROW_GAP) loopbacks.delete(own);
+  for (const [place, seen] of places) if (!seen.open && now - seen.since > NEW_WINDOW) places.delete(place);
+}, 60000).unref();
 
 function network64(ip) {
   const [head, tail = ''] = ip.split('::');
@@ -80,13 +118,15 @@ server.on('upgrade', (request, socket, head) => {
   if (origins.size && !origins.has(request.headers.origin)) return refuse(socket, '403 Forbidden');
   const ip = playerAddress(request);
   if (!net.isIP(ip)) return refuse(socket, '400 Bad Request');
-  if ((perIp.get(ip) || 0) >= maxPerIp) return refuse(socket, '429 Too Many Requests');
-  wss.handleUpgrade(request, socket, head, (ws) => connect(ws, ip, port));
+  const place = placeFor(ip);
+  if (place.open >= maxPerIp || place.fresh >= NEW_PER_PLACE) return refuse(socket, '429 Too Many Requests');
+  wss.handleUpgrade(request, socket, head, (ws) => connect(ws, ip, port, place));
 });
 
-function connect(ws, ip, port) {
-  perIp.set(ip, (perIp.get(ip) || 0) + 1);
-  const own = env.BRIDGE_IP || (env.SAME_ADDRESS === '1' ? undefined : loopbackFor(ip));
+function connect(ws, ip, port, place) {
+  place.open++;
+  place.fresh++;
+  const own = env.BRIDGE_IP || (env.SAME_ADDRESS === '1' ? undefined : takeLoopback(place.place));
   if (port !== loginPort) console.log(`${ip} plays as ${own}`);
   const game = net.connect({
     host: gameHost,
@@ -122,9 +162,8 @@ function connect(ws, ip, port) {
     if (closed) return;
     closed = true;
     clearTimeout(silent);
-    const left = perIp.get(ip) - 1;
-    if (left > 0) perIp.set(ip, left);
-    else perIp.delete(ip);
+    place.open--;
+    if (loopbacks.has(own)) loopbacks.get(own).open--;
     game.end();
     ws.close();
   };
