@@ -3,9 +3,10 @@
 -- and adds big controls on top. Nothing here runs on a computer.
 --
 -- Everything is laid out from the size of the screen in layout(). Sideways: walk
--- pad left, action buttons right, map behind. Upright: map on top, controls below.
+-- pad left, action buttons right. Upright: the same, with the four buttons above
+-- the action buttons. The map always fills the screen.
 
-local SCALE = 2 -- interface pixels on a phone: 1 = one page pixel
+local SCALE = webUiScale and webUiScale() or 2 -- screen pixels for each interface pixel
 local PAD = 144
 local SLOT = 48
 local SLOT_GAP = 5
@@ -22,7 +23,10 @@ local walkTicks = 0
 local open = nil -- "bag", "chat", "menu" or nil
 local currentScale = 1
 local usedPanels = 0
+local targetRows = TARGETS
 local windowPlaces = {}
+local start = nil -- the widgets of the start screen
+local idle = 0
 local lines = {}
 local targets = {}
 local oldFunctions = {}
@@ -48,7 +52,7 @@ function init()
 		overlay.buttons[id].icon:setImageSource("/images/game/mobile/phone_" .. icon)
 	end
 
-	overlay.buttons.attack.onClick = attackNext
+	overlay.buttons.attack.onClick = function () attackNext() end
 	overlay.buttons.chat.onClick = function () toggle("chat") end
 	overlay.buttons.bag.onClick = function () toggle("bag") end
 	overlay.buttons.menu.onClick = function () toggle("menu") end
@@ -77,6 +81,11 @@ function init()
 	})
 
 	screenEvent = cycleEvent(watchScreen, SCREEN_EVENT)
+
+	-- when the other modules of the start screen have loaded
+	addEvent(function ()
+		addEvent(startScreen)
+	end)
 
 	if g_game.isOnline() then
 		online()
@@ -153,11 +162,183 @@ function offline()
 	targets = {}
 end
 
+-- ------------------------------------------------------------------ before the game
+
+local function big(button, width, height)
+	button:setSize({ width = width, height = height })
+	button:setFont("verdana-bold-11px")
+end
+
+-- The login window is always there until the player is in: no menu to go through
+-- first. Same fields and code as on a computer, made for fingers.
+function startScreen()
+	local root = g_ui.getRootWidget()
+	local login = root:getChildById("enterGame")
+	local background = modules.client_background and modules.client_background.getBackground()
+
+	if not login or not background then
+		return
+	end
+
+	local label1, account, label2, password, panel, remember, line, cancel, ok = unpack(login:getChildren())
+
+	login:setSize({ width = 300, height = 226 })
+	label1:setMarginTop(11)
+	label2:setMarginTop(24)
+
+	for _, field in ipairs({ account, password }) do
+		field:setHeight(34)
+		field:setMarginTop(-10)
+		field:setFont("verdana-bold-11px")
+		field:setPaddingTop(9)
+		field:setPaddingLeft(6)
+	end
+
+	-- typing blind on a small keyboard goes wrong too often
+	account:setTextHidden(false)
+	panel:setHeight(30)
+	panel:setMarginTop(8)
+	remember:setMarginTop(9)
+	line:setMarginTop(14)
+	cancel:hide()
+	ok:breakAnchors()
+	ok:addAnchor(AnchorLeft, "parent", AnchorLeft)
+	ok:addAnchor(AnchorRight, "parent", AnchorRight)
+	ok:addAnchor(AnchorBottom, "parent", AnchorBottom)
+	ok:setMarginRight(0)
+	ok:setText(tr("Enter Game"))
+	big(ok, 100, 36)
+
+	-- the rest of the old menu, in a row
+	local bar = background.menu
+
+	bar:setImageSource("")
+
+	local shown = 0
+
+	for index, button in ipairs(bar:getChildren()) do
+		local text = button:getText()
+
+		-- Enter Game is the login window; Info and Exit Game do nothing useful here
+		if index == 1 or index > 4 then
+			button:hide()
+		else
+			button:breakAnchors()
+			button:addAnchor(AnchorTop, "parent", AnchorTop)
+			button:addAnchor(AnchorLeft, "parent", AnchorLeft)
+			button:setMarginTop(0)
+			button:setMarginLeft(shown * 106)
+			big(button, 100, 34)
+
+			if text == "Access Account" then
+				button:setText(tr("My Account"))
+			end
+
+			shown = shown + 1
+		end
+	end
+
+	bar:setSize({ width = shown * 106 - 6, height = 34 })
+
+	start = { login = login, background = background, bar = bar }
+
+	placeStart()
+end
+
+function placeStart()
+	if not start or g_game.isOnline() then
+		return
+	end
+
+	local root = g_ui.getRootWidget()
+	local width, height = root:getWidth(), root:getHeight()
+	local key = width .. "x" .. height
+
+	if start.key == key then
+		return
+	end
+
+	start.key = key
+
+	local logo = start.background.bigLogo
+	local upright = height > width
+
+	logo:breakAnchors()
+	start.bar:breakAnchors()
+
+	if upright then
+		local logoWidth = math.min(300, width - 40)
+
+		logo:setSize({ width = logoWidth, height = math.floor(logoWidth * 2 / 3) })
+		logo:addAnchor(AnchorTop, "parent", AnchorTop)
+		logo:addAnchor(AnchorHorizontalCenter, "parent", AnchorHorizontalCenter)
+		logo:setMarginTop(math.max(inset(1) + 8, math.floor(height / 2 - 113 - logoWidth * 2 / 3 - 12)))
+		logo:setMarginLeft(0)
+		start.login:setMarginLeft(0)
+		start.bar:addAnchor(AnchorHorizontalCenter, "parent", AnchorHorizontalCenter)
+		start.bar:addAnchor(AnchorTop, "parent", AnchorTop)
+		start.bar:setMarginLeft(0)
+		start.bar:setMarginTop(math.floor(height / 2) + 113 + 14)
+	else
+		-- logo and the row on the left, login on the right
+		local left = inset(0)
+		local half = math.floor((width - left - inset(2)) / 2)
+		local logoWidth = math.min(330, half - 30, math.floor((height - 70) * 1.5))
+		local logoHeight = math.floor(logoWidth * 2 / 3)
+		local top = math.floor((height - logoHeight - 48) / 2)
+
+		logo:setSize({ width = logoWidth, height = logoHeight })
+		logo:addAnchor(AnchorTop, "parent", AnchorTop)
+		logo:addAnchor(AnchorLeft, "parent", AnchorLeft)
+		logo:setMarginTop(top)
+		logo:setMarginLeft(left + math.floor((half - logoWidth) / 2))
+		start.bar:addAnchor(AnchorTop, "parent", AnchorTop)
+		start.bar:addAnchor(AnchorLeft, "parent", AnchorLeft)
+		start.bar:setMarginTop(top + logoHeight + 10)
+		start.bar:setMarginLeft(left + math.floor((half - start.bar:getWidth()) / 2))
+		start.login:setMarginLeft(math.floor(width / 4))
+	end
+end
+
+-- Bigger rows, and one tap on a character starts the game.
+function improveCharacterList(window)
+	local root = g_ui.getRootWidget()
+	local height = math.min(400, root:getHeight() - 10)
+	local list = window.characters
+
+	if window:getHeight() ~= height then
+		window:setHeight(height)
+		list:setHeight(height - 118)
+	end
+
+	if window.phone then
+		return
+	end
+
+	window.phone = true
+
+	big(window.buttonOk, 90, 32)
+	window.buttonOk:setText(tr("Play"))
+	big(window.buttonCancel, 90, 32)
+	window.autoReconnect:setMarginBottom(8)
+
+	for _, row in ipairs(list:getChildren()) do
+		if row.characterName then
+			function row.onClick()
+				list:focusChild(row, MouseFocusReason)
+				CharacterList.doLogin()
+			end
+		end
+	end
+end
+
 -- ------------------------------------------------------------------ the screen
 
 -- A window larger than the phone makes the whole interface smaller until it is
 -- closed. So every window of the game can be used, also those without a phone
 -- version of their own.
+local WINDOWS = { UIWindow = true, UIMessageBox = true }
+
 function watchScreen()
 	local root = g_ui.getRootWidget()
 	local width = root:getWidth() * currentScale
@@ -165,9 +346,14 @@ function watchScreen()
 	local wanted = SCALE
 
 	local windowOpen = false
+	local characterList = root:getChildById("charactersWindow")
+
+	if characterList and characterList:isVisible() then
+		improveCharacterList(characterList)
+	end
 
 	for _, child in ipairs(root:getChildren()) do
-		if child:isVisible() and child:getClassName() == "UIWindow" and child:getId() ~= "minimapMainBig" then
+		if child:isVisible() and WINDOWS[child:getClassName()] and child:getId() ~= "minimapMainBig" then
 			windowOpen = true
 			wanted = math.min(wanted, width / (child:getWidth() + 8), height / (child:getHeight() + 8))
 		end
@@ -179,6 +365,19 @@ function watchScreen()
 		currentScale = wanted
 
 		g_app.scale(wanted)
+	end
+
+	if start and not g_game.isOnline() then
+		placeStart()
+
+		-- nothing to do on the screen: back to the login
+		idle = (windowOpen or g_game.isLogging()) and 0 or idle + 1
+
+		if idle > 1 then
+			-- a login that is cut off halfway leaves the forest hidden
+			start.background:show()
+			EnterGame.show()
+		end
 	end
 
 	if g_game.isOnline() then
@@ -246,29 +445,24 @@ function layout()
 		hide(root:getChildById(id))
 	end
 
-	-- the map
-	local mapHeight = upright and math.floor(height * 0.52) or height
+	-- the map, with squares a finger can hit; the server shows at most 23x17 of them
+	local rows = upright and math.min(17, math.floor(height / 46)) or height > 600 and 11 or 9
 
 	mapPanel:breakAnchors()
 	mapPanel:setMarginTop(0)
-	place(mapPanel, 0, 0, width, mapHeight)
+	place(mapPanel, 0, 0, width, height)
 	mapPanel:setKeepAspectRatio(false)
-	-- the server shows at most 23x17 squares: never ask for more
-	local rows = math.min(height > 600 and not upright and 11 or 9, math.floor(21 * mapHeight / width))
-	mapPanel:setZoom(math.max(7, rows))
+	mapPanel:setZoom(math.max(7, math.min(rows, math.floor(21 * height / width))))
 
 	-- health, mana, targets
 	place(overlay.status, left + side, top + 6)
 	place(overlay.targets, left + side, top + 54)
 
-	-- map and buttons, top right
-	place(overlay.map, right - side - 84, top + 6)
-	if upright then
-		place(overlay.buttons, right - side - 191, mapHeight + 8)
-	else
-		place(overlay.buttons, right - side - 84 - 8 - 191, top + 6)
-	end
+	-- map and buttons, top right. Sideways the map is as wide as the bag, so that
+	-- the button that opens the bag is still under the finger to close it.
+	local mapWidth = upright and 84 or 192
 
+	place(overlay.map, right - side - mapWidth, top + 6, mapWidth, 84)
 	-- walk pad
 	local padX = left + side + 6
 	local padY = bottom - PAD - (upright and 30 or 8)
@@ -283,9 +477,18 @@ function layout()
 	place(overlay.slots, slotsX, slotsY, grid, grid)
 	placeSlots()
 
+	if upright then
+		place(overlay.buttons, right - side - 191, slotsY - 52)
+	else
+		place(overlay.buttons, right - side - mapWidth - 199, top + 6)
+	end
+
+	-- as many targets as there is room for above the walk pad
+	targetRows = math.max(1, math.min(TARGETS, math.floor((padY - top - 54) / 33)))
+
 	-- last chat lines
 	if upright then
-		place(overlay.lines, 8, mapHeight - 58, width - 16, 54)
+		place(overlay.lines, 8, slotsY - 114, width - 16, 54)
 	else
 		local x = padX + PAD + 8
 
@@ -307,7 +510,8 @@ function layout()
 	end
 
 	local panelsWidth = panelWidth * panelCount
-	local panelsTop = upright and mapHeight + 60 or 0
+	-- upright the character stands just above it
+	local panelsTop = upright and math.floor(height / 2) + 36 or 0
 
 	windowPlaces.panels = { right - panelsWidth, panelsTop, panelsWidth, bottom - panelsTop }
 
@@ -327,7 +531,13 @@ function layout()
 	-- the phone's keyboard takes the lower half: chat stays on top
 	local chatWidth = math.min(width - left - (width - right) - 16, 560)
 
-	windowPlaces.console = { math.floor((width - chatWidth) / 2), top + 56, chatWidth, math.min(upright and mapHeight - 60 or 330, bottom - top - 64) }
+	windowPlaces.console = { math.floor((width - chatWidth) / 2), top + 56, chatWidth, math.min(330, bottom - top - 64) }
+
+	-- sideways the keyboard leaves a strip: chat to the left, the character and
+	-- what happens around it to the right
+	if not upright and height < 600 then
+		windowPlaces.console = { left + side, top + 54, math.floor(width / 2) - 46 - left - side, 184 }
+	end
 
 	local columns = math.max(3, math.floor((math.min(right - left, 640) - 16) / 102))
 	local tileRows = math.ceil(#menuEntries() / columns)
@@ -389,10 +599,14 @@ function showOpen()
 	if bag then
 		panels:raise()
 		-- keep the button that closes it in reach
-		if not upright then
+		if upright then
+			overlay.buttons:setY(panels:getY() - 52)
+		else
 			overlay.buttons:setX(panels:getX() - 199)
 		end
-	elseif not upright then
+	elseif upright then
+		overlay.buttons:setY(overlay.slots:getY() - 52)
+	else
 		overlay.buttons:setX(overlay.map:getX() - 199)
 	end
 
@@ -417,18 +631,13 @@ function toggle(what)
 	showOpen()
 
 	if open == "chat" then
-		-- one tap to write: the text goes out when the player presses OK
+		-- Enter on the phone's keyboard sends the line
 		local field = g_ui.getRootWidget():recursiveGetChildById("consoleTextEdit")
 
 		if field then
 			field:setVisible(true)
+			field:mergeStyle({ ["auto-submit"] = true })
 			field:focus()
-
-			field.onTextChange = function (widget, text)
-				if text ~= "" then
-					addEvent(modules.game_console.sendCurrentMessage)
-				end
-			end
 		end
 	end
 end
@@ -442,6 +651,13 @@ function close()
 end
 
 -- ------------------------------------------------------------------ action buttons
+
+-- the actions of the action bar that have a picture on a phone
+local ACTIONS = {
+	attacknext = { "attack", function () attackNext() end },
+	attackprevious = { "attack", function () attackNext(true) end },
+	cancelattack = { "close", function () g_game.cancelAttack() end }
+}
 
 -- The slots are the first nine of action bar 1, so spells, runes, cooldowns and
 -- "hold to change" all work as on a computer and are saved in the same file.
@@ -501,6 +717,17 @@ function placeSlots()
 		slot:setMargin(0)
 		slot.item:setPadding(4)
 		slot.hotkeyLabel:hide()
+
+		-- a picture instead of a sentence
+		local action = ACTIONS[tostring(slot.specialAction):lower()]
+
+		if action then
+			slot.text:setText("")
+			slot.text:setImageSource("/images/game/mobile/phone_" .. action[1])
+			slot.text:setImageClip({ x = 0, y = 0, width = 48, height = 48 })
+
+			slot.callback = action[2]
+		end
 
 		if not slot.phone then
 			slot.phone = true
@@ -733,9 +960,9 @@ function updateTargets()
 	local found = nearestMonsters()
 
 	-- the creature under attack always has a place
-	for index = TARGETS + 1, #found do
+	for index = targetRows + 1, #found do
 		if found[index].creature == target then
-			found[TARGETS] = found[index]
+			found[targetRows] = found[index]
 		end
 	end
 
@@ -755,7 +982,7 @@ function updateTargets()
 			end
 		end
 
-		local entry = found[index]
+		local entry = index <= targetRows and found[index] or nil
 
 		row:setVisible(entry ~= nil)
 
@@ -772,7 +999,7 @@ function updateTargets()
 	end
 end
 
-function attackNext()
+function attackNext(previous)
 	local found = nearestMonsters()
 
 	if #found == 0 then
@@ -784,7 +1011,7 @@ function attackNext()
 
 	for index, entry in ipairs(found) do
 		if entry.creature == target then
-			nextIndex = index % #found + 1
+			nextIndex = previous and (index - 2) % #found + 1 or index % #found + 1
 		end
 	end
 

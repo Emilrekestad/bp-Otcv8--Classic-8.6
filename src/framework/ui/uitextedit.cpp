@@ -31,6 +31,9 @@
 #include <framework/otml/otmlnode.h>
 #include <framework/core/application.h>
 #include <framework/graphics/fontmanager.h>
+#ifdef __EMSCRIPTEN__
+#include <framework/platform/webwindow.h>
+#endif
 
 UITextEdit::UITextEdit()
 {
@@ -394,7 +397,7 @@ void UITextEdit::setSelection(int start, int end)
 
 void UITextEdit::setTextHidden(bool hidden)
 {
-    m_textHidden = true;
+    m_textHidden = hidden;
     update(true);
 }
 
@@ -869,6 +872,11 @@ bool UITextEdit::onKeyText(const std::string& keyText)
             return true;
         }
 #endif
+#ifdef __EMSCRIPTEN__
+        // the page sends the whole text after every letter, "\b" when it is empty
+        setText(keyText == "\b" ? std::string() : keyText);
+        setCursorPos(m_text.length());
+#else
         setText(keyText); // a phone sends the whole text from its editor
         if (m_autoSubmit) {
             InputEvent event;
@@ -879,6 +887,7 @@ bool UITextEdit::onKeyText(const std::string& keyText)
             event.keyCode = Fw::KeyEnter;
             g_ui.inputEvent(event);
         }
+#endif
 #else
         appendText(keyText);
 #endif
@@ -895,7 +904,7 @@ bool UITextEdit::onMousePress(const Point& mousePos, Fw::MouseButton button)
     if(button == Fw::MouseLeftButton) {
 #ifdef __EMSCRIPTEN__
         if (m_editable && g_app.isMobile()) {
-            g_window.showTextEditor("", "", m_text, (m_multiline ? 1 : 0) | (m_textHidden ? 2 : 0));
+            WebWindow::instance().editText(m_text, (m_multiline ? 1 : 0) | (m_textHidden ? 2 : 0) | (m_autoSubmit ? 4 : 0), m_rect);
             return true;
         }
 #endif

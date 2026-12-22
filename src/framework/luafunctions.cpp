@@ -81,6 +81,8 @@ void Application::registerLuaFunctions()
     g_lua.bindGlobalFunction("webSetPad", [](int x, int y, int radius) { WebWindow::instance().setTouchPad(x, y, radius); });
     g_lua.bindGlobalFunction("webPadPressed", [] { return WebWindow::instance().isTouchPadPressed(); });
     g_lua.bindGlobalFunction("webPadOffset", [] { return WebWindow::instance().getTouchPadOffset(); });
+    // interface pixels: how many canvas pixels each should take on this screen
+    g_lua.bindGlobalFunction("webUiScale", [] { return EM_ASM_INT({ return Module.uiScale || 1; }); });
     g_lua.bindGlobalFunction("webInset", [](int side) { return EM_ASM_INT({ return Module.inset ? Module.inset($0) : 0; }, side); });
 #endif
     g_lua.bindGlobalFunction("torect", [](const std::string& v) { return stdext::from_string<Rect>(v); });

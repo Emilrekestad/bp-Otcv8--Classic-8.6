@@ -348,18 +348,75 @@ bool ResourceManager::loadDataFromSelf(bool unmountIfMounted) {
     return false;
 }
 
+#ifdef __EMSCRIPTEN__
+// The page's file system takes about as long to say "no such file" as to draw a
+// window, and the client asks for most files in three or four places. What is in
+// the data package never changes while the client runs, so its list is made once.
+using PackagedFiles = std::unordered_map<std::string, bool>; // path, is a folder
+
+static PHYSFS_EnumerateCallbackResult listPackaged(void* data, const char* folder, const char* name)
+{
+    auto& files = *static_cast<PackagedFiles*>(data);
+    const std::string path = std::string(folder) + "/" + name;
+    PHYSFS_Stat info;
+    const bool isFolder = PHYSFS_stat(path.c_str(), &info) && info.filetype == PHYSFS_FILETYPE_DIRECTORY;
+    files[path] = isFolder;
+    if (isFolder)
+        PHYSFS_enumerate(path.c_str(), listPackaged, data);
+    return PHYSFS_ENUM_OK;
+}
+
+// nullptr: not a path that belongs to the package
+static const PackagedFiles* packagedFilesFor(const char* path)
+{
+    static PackagedFiles files;
+    static const char* folders[] = { "/data/", "/modules/", "/mods/", "/layouts/", "/images/", "/fonts/", "/styles/", "/particles/", "/sounds/", "/locales/", "/cursors/", "/shaders/" };
+    // Tibia.spr has its own rules, see spritemanager
+    if (strncmp(path, "/data/things/", 13) == 0)
+        return nullptr;
+    for (const char* folder : folders) {
+        if (strncmp(path, folder, strlen(folder)) != 0)
+            continue;
+        if (files.empty()) {
+            for (const char* root : { "/data", "/modules", "/mods", "/layouts" })
+                PHYSFS_enumerate(root, listPackaged, &files);
+        }
+        return &files;
+    }
+    return nullptr;
+}
+
+static bool existsInSearchPath(const char* path)
+{
+    const PackagedFiles* files = packagedFilesFor(path);
+    return files ? files->count(path) > 0 : PHYSFS_exists(path) != 0;
+}
+
+static bool isDirectoryInSearchPath(const char* path)
+{
+    const PackagedFiles* files = packagedFilesFor(path);
+    if (!files)
+        return PHYSFS_isDirectory(path) != 0;
+    const auto it = files->find(path);
+    return it != files->end() && it->second;
+}
+#else
+static bool existsInSearchPath(const char* path) { return PHYSFS_exists(path); }
+static bool isDirectoryInSearchPath(const char* path) { return PHYSFS_isDirectory(path); }
+#endif
+
 bool ResourceManager::fileExists(const std::string& fileName)
 {
     if (fileName.find("/downloads") != std::string::npos)
         return g_http.getFile(fileName.substr(10)) != nullptr;
-    return (PHYSFS_exists(resolvePath(fileName).c_str()) && !PHYSFS_isDirectory(resolvePath(fileName).c_str()));
+    return (existsInSearchPath(resolvePath(fileName).c_str()) && !isDirectoryInSearchPath(resolvePath(fileName).c_str()));
 }
 
 bool ResourceManager::directoryExists(const std::string& directoryName)
 {
     if (directoryName == "/downloads")
         return true;
-    return (PHYSFS_isDirectory(resolvePath(directoryName).c_str()));
+    return (isDirectoryInSearchPath(resolvePath(directoryName).c_str()));
 }
 
 void ResourceManager::readFileStream(const std::string& fileName, std::iostream& out)
@@ -556,16 +613,16 @@ std::string ResourceManager::resolvePath(std::string path)
             g_logger.traceWarning(stdext::format("the following file path is not fully resolved: %s", path));
     }
     stdext::replace_all(path, "//", "/");
-    if(!PHYSFS_exists(path.c_str())) {
+    if(!existsInSearchPath(path.c_str())) {
         static const std::string layouts_prefix = "/layouts/";
         if (!m_layout.empty()) {
-            if (PHYSFS_exists((layouts_prefix + m_layout + path).c_str())) {
+            if (existsInSearchPath((layouts_prefix + m_layout + path).c_str())) {
                 return layouts_prefix + m_layout + path;
             }
         }
         static const std::string extra_check[] = { "/mods", "/data", "/modules" };
         for (auto extra : extra_check) {
-            if (PHYSFS_exists((extra + path).c_str())) {
+            if (existsInSearchPath((extra + path).c_str())) {
                 return extra + path;
             }
         }

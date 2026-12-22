@@ -51,5 +51,5 @@ cp "$work"/obj/backpackot.{js,wasm} "$out/"
 # browsers keep sprite files for a week: a new Tibia.spr needs new addresses
 sprites=$(md5sum "$things/860/Tibia.spr" | cut -c1-8)
 sed "s/@SPRITES@/$sprites/" "$web/shell.html" > "$out/index.html"
-cp "$web/icon.png" "$web/app.webmanifest" "$out/"
+cp "$web"/{icon,apple-touch-icon,wordmark}.png "$web/loading.jpg" "$web/app.webmanifest" "$out/"
 gzip -9nkf "$out/backpackot.js" "$out/backpackot.wasm"  # for nginx's gzip_static

@@ -6,28 +6,40 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#101010">
+<meta name="theme-color" content="#2f4a2a">
 <link rel="manifest" href="app.webmanifest">
 <link rel="icon" href="icon.png">
-<link rel="apple-touch-icon" href="icon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>BackpackOT</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #101010; overflow: hidden; overscroll-behavior: none; }
+  html, body { margin: 0; height: 100%; background: #1d2f1b; overflow: hidden; overscroll-behavior: none; }
   body { font: 14px Verdana, Arial, sans-serif; color: #c0c0c0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; outline: none; touch-action: none; image-rendering: pixelated; }
-  #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #101010; text-align: center; padding: 20px; }
-  #track { width: min(320px, 80vw); height: 14px; border: 1px solid #000; background: #2a2a2a; box-shadow: inset 1px 1px 0 #1a1a1a, 0 0 0 1px #5a5a5a; }
-  #bar { width: 0; height: 100%; background: #b08a3c; }
-  #editor { position: fixed; inset: 0 0 auto 0; display: none; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 10px 10px; background: #444; box-shadow: 0 2px 12px #000; }
-  #editor input, #editor textarea { flex: 1; min-width: 0; font-size: 16px; padding: 8px; background: #2a2a2a; color: #eee; border: 1px solid #111; border-radius: 0; }
-  #editor button { font-size: 16px; padding: 0 16px; background: #5a5a5a; color: #eee; border: 1px solid #111; }
+  /* the look of backpackot.com: the forest, the wordmark, a green glass panel */
+  #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 20px; box-sizing: border-box; background: #2f4a2a url(loading.jpg) center / cover no-repeat; text-align: center; z-index: 1; transition: opacity .3s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading img { width: min(260px, 60vw, 60vh); height: auto; }
+  #panel { box-sizing: border-box; width: min(360px, 84vw); padding: 16px 20px 20px; border: 1px solid rgba(214, 186, 112, .55); border-radius: 12px; background: rgba(36, 66, 42, .86); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
+  #message { margin-bottom: 12px; color: #f6f1e2; font: 600 16px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #message a { color: #f0d1a4; }
+  #track { height: 12px; border-radius: 6px; overflow: hidden; background: #0d1c12; box-shadow: inset 0 1px 2px #000; }
+  #bar { width: 0; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #4fc38a, #e0b95a); transition: width .2s; }
+  /* the phone's keyboard needs a real field: this one is there but not seen */
+  #editor { position: fixed; top: 0; left: 0; width: 100%; height: 30px; opacity: 0; pointer-events: none; z-index: -1; overflow: hidden; }
+  #editor input, #editor textarea { width: 100%; height: 30px; font-size: 16px; caret-color: transparent; border: 0; padding: 0; }
+  #hint { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 14px; background: #333333; border: 1px solid #000; box-shadow: 0 0 0 1px #5a5a5a; color: #dfdfdf; z-index: 2; }
+  #hint button { background: none; border: 0; color: #dfdfdf; font-size: 20px; padding: 4px 8px; }
   #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="0" aria-label="BackpackOT game"></canvas>
-<div id="loading"><div id="message">Loading BackpackOT…</div><div id="track"><div id="bar"></div></div></div>
-<form id="editor"></form>
+<div id="loading">
+  <img src="wordmark.png" width="260" alt="BackpackOT">
+  <div id="panel"><div id="message">Getting the world ready…</div><div id="track"><div id="bar"></div></div></div>
+</div>
+<form id="editor" autocomplete="off"></form>
+<div id="hint"><span>Full screen: tap Share, then <b>Add to Home Screen</b>, and open the game from there.</span><button type="button" aria-label="Close">&times;</button></div>
 <div id="safe"></div>
 <script>
 (function () {
@@ -41,20 +53,27 @@
   var bar = document.getElementById('bar');
   var editor = document.getElementById('editor');
   var running = false;
+  var edited = false, shift = 0, editorTop = 0, editorBottom = 0; // the phone's keyboard
 
-  // Canvas pixels for each CSS pixel. On a computer whole steps are left to the
-  // browser: a Retina Mac draws a quarter of the pixels, and the windows keep the
-  // size they have in the normal client.
+  // Canvas pixels for each CSS pixel. A phone draws every pixel it has, so text is
+  // sharp, unless it is weak or that would be too many. On a computer whole steps
+  // are left to the browser: a Retina Mac draws a quarter of the pixels, and the
+  // windows keep the size they have in the normal client.
   function renderScale() {
     var ratio = window.devicePixelRatio || 1;
-    return mobile ? Math.min(ratio, 2) : ratio / Math.max(1, Math.floor(ratio));
+    if (!mobile) return ratio / Math.max(1, Math.floor(ratio));
+    var most = Math.sqrt(4.2e6 / (screen.width * screen.height));
+    return Math.min(ratio, Math.max(1, most), navigator.deviceMemory <= 3 ? 2 : 4);
   }
 
   var Module = window.Module = {
     canvas: canvas,
     renderScale: renderScale(),
+    // canvas pixels for each interface pixel on a phone: whole steps, so fonts stay clean
+    uiScale: Math.min(4, Math.max(1, Math.round(renderScale()))),
     arguments: mobile ? ['-mobile'] : [],
     gameSocketUrl: function (port) {
+      if (Module.hideHint) Module.hideHint();
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base.pathname + 'ws/' + port;
     },
     spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + '.spr?v=@SPRITES@'; },
@@ -63,7 +82,7 @@
     onFatalError: function (text) { stop(text); },
     onAbort: function () { stop('The game stopped because of an error.'); },
     onGameExit: function () { stop('You left the game.'); },
-    showTextEditor: showTextEditor,
+    editText: editText,
     // the part of the page a phone covers with its camera or home bar, in canvas pixels
     inset: function (side) {
       var name = ['paddingLeft', 'paddingTop', 'paddingRight', 'paddingBottom'][side];
@@ -79,10 +98,9 @@
     var again = document.createElement('a');
     again.href = location.href;
     again.textContent = 'Play again';
-    again.style.color = '#e0b050';
     message.appendChild(again);
     document.getElementById('track').style.display = 'none';
-    document.getElementById('loading').style.display = 'flex';
+    document.getElementById('loading').className = '';
   }
 
   // ---- settings: kept in this browser (IndexedDB) ----
@@ -132,12 +150,13 @@
     Module.FS.chdir('/game');
     listen();
     running = true;
-    document.getElementById('loading').style.display = 'none';
     canvas.focus();
     setInterval(saveSettings, 20000);
     addEventListener('pagehide', saveSettings);
     setInterval(function () { if (running && document.hidden) Module._web_poll(); }, 1000);
-    Module.callMain(Module.arguments);
+    message.textContent = 'Opening the gates…';
+    // let the page show that before the client takes the processor
+    requestAnimationFrame(function () { setTimeout(start, 0); });
   }).catch(function (error) {
     if (error !== 'unwind') {
       console.error(error);
@@ -145,11 +164,28 @@
     }
   });
 
+  function start() {
+    try {
+      Module.callMain(Module.arguments);
+    } catch (error) {
+      if (error !== 'unwind') {
+        console.error(error);
+        return stop('Could not start the game.');
+      }
+    }
+    // the client has drawn by then
+    var frames = 0;
+    requestAnimationFrame(function next() {
+      if (++frames < 4) return requestAnimationFrame(next);
+      if (running) document.getElementById('loading').className = 'done';
+    });
+  }
+
   // ---- input ----
-  function editorOpen() { return editor.style.display === 'flex'; }
+  function editorOpen() { return !!editor.firstChild; }
   function modifiers(e) { return (e.ctrlKey || e.metaKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0); }
   function x(e) { return Math.round(e.clientX * Module.renderScale); }
-  function y(e) { return Math.round(e.clientY * Module.renderScale); }
+  function y(e) { return Math.round((e.clientY + shift) * Module.renderScale); }
   function withText(text, use) {
     var pointer = Module.stringToNewUTF8(text);
     use(pointer);
@@ -212,11 +248,16 @@
           Module._web_touch(type, slot, x(t), y(t));
         }
         // the whole screen for the game; an iPhone only gives it from the home screen
-        if (type === 2 && !document.fullscreenElement && document.documentElement.requestFullscreen && !editorOpen()) {
+        if (type === 2 && !edited && !document.fullscreenElement && document.documentElement.requestFullscreen && !editorOpen()) {
           document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(function () {});
         }
-        // iOS opens its keyboard only from the end of a tap
-        if (type === 2 && editorOpen()) editor.firstChild.focus();
+        if (type === 1) edited = false;
+        // iOS opens its keyboard only from the end of a tap. A tap on anything
+        // else than a text field closes it.
+        if (type === 2 && editorOpen()) {
+          if (edited) editor.firstChild.focus();
+          else closeEditor();
+        }
       };
     }
     canvas.addEventListener('touchstart', touch(1), { passive: false });
@@ -252,29 +293,74 @@
     });
   }
 
-  // ---- phones: a real text field, so the phone's own keyboard opens ----
-  // flags: 1 several lines, 2 password. Runs inside the tap, which iOS requires.
-  function showTextEditor(title, description, text, flags) {
-    editor.textContent = '';
+  // ---- phones: the keyboard ----
+  // The player types in the game's own field. A hidden field on the page has the
+  // focus, so the keyboard is open, and sends its whole text after every letter.
+  // flags: 1 several lines, 2 password, 4 Enter sends (chat). top, bottom: the
+  // game's field in canvas pixels. Runs inside the tap, which iOS requires.
+  function editText(pointer, flags, top, bottom) {
+    var text = '';
+    for (var at = pointer; Module.HEAPU8[at]; at++) text += String.fromCharCode(Module.HEAPU8[at]);
+    edited = true;
     var field = document.createElement(flags & 1 ? 'textarea' : 'input');
-    if (flags & 1) field.rows = 5;
-    else field.type = flags & 2 ? 'password' : 'text';
-    field.autocomplete = field.autocapitalize = 'off';
-    field.placeholder = title;
+    if (!(flags & 1)) field.type = flags & 2 ? 'password' : 'text';
+    field.autocomplete = flags & 2 ? 'current-password' : 'off';
+    field.autocapitalize = flags & 4 ? 'sentences' : 'off';
+    field.enterKeyHint = flags & 4 ? 'send' : 'done';
+    if (!(flags & 4)) field.setAttribute('autocorrect', 'off');
     field.value = text;
-    field.enterKeyHint = 'done';
-    var ok = document.createElement('button');
-    ok.textContent = 'OK';
-    editor.append(field, ok);
-    editor.style.display = 'flex';
+    field.addEventListener('input', function () { sendText(field.value || '\b'); });
+    field.addEventListener('blur', function () { if (editor.firstChild === field) closeEditor(); });
+    editor.replaceChildren(field);
+    editorTop = top / Module.renderScale;
+    editorBottom = bottom / Module.renderScale;
     field.focus();
+    field.setSelectionRange(text.length, text.length);
     editor.onsubmit = function (e) {
       e.preventDefault();
-      field.blur();
-      editor.style.display = 'none';
-      sendText(field.value);
+      if (!(flags & 4)) return closeEditor();
+      [1, 0].forEach(function (down) {
+        withText('Enter', function (p) { Module._web_key(down, p, 0); });
+      });
+      field.value = '';
     };
+    placeCanvas();
   }
+
+  function closeEditor() {
+    var field = editor.firstChild;
+    editor.replaceChildren();
+    if (field) field.blur();
+    placeCanvas();
+  }
+
+  // The keyboard covers the lower part of the page. Move the picture up until the
+  // game's field stands just above it.
+  function placeCanvas() {
+    var view = window.visualViewport;
+    var seen = view ? view.height : innerHeight;
+    shift = editorOpen() ? Math.max(0, Math.min(editorTop - 4, editorBottom + 10 - seen)) : 0;
+    var move = (view && editorOpen() ? view.offsetTop : 0) - shift;
+    canvas.style.transform = move ? 'translateY(' + move + 'px)' : '';
+  }
+  if (window.visualViewport) {
+    visualViewport.addEventListener('resize', placeCanvas);
+    visualViewport.addEventListener('scroll', placeCanvas);
+  }
+
+  // ---- iPhone and iPad: only a game opened from the home screen has the whole screen ----
+  (function () {
+    var hint = document.getElementById('hint');
+    var iphone = /iPhone|iPod/.test(navigator.userAgent);
+    if (!iphone || navigator.standalone || matchMedia('(display-mode: standalone)').matches) return;
+    try { if (localStorage.getItem('hintClosed')) return; } catch (e) {}
+    hint.style.display = 'flex';
+    Module.hideHint = function () { hint.style.display = 'none'; };
+    hint.querySelector('button').onclick = function () {
+      Module.hideHint();
+      try { localStorage.setItem('hintClosed', '1'); } catch (e) {}
+    };
+  })();
 })();
 </script>
 </body>

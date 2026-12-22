@@ -167,11 +167,13 @@ void WebWindow::displayFatalError(const std::string& message)
     EM_ASM({ Module.onFatalError && Module.onFatalError(UTF8ToString($0)); }, message.c_str());
 }
 
-void WebWindow::showTextEditor(const std::string& title, const std::string& description, const std::string& text, int flags)
+// The page has a text field nobody sees. It opens the phone's keyboard and sends
+// its text here, so the player types in the game's own field at 'rect'.
+void WebWindow::editText(const std::string& text, int flags, const Rect& rect)
 {
     EM_ASM({
-        Module.showTextEditor && Module.showTextEditor(UTF8ToString($0), UTF8ToString($1), UTF8ToString($2), $3);
-    }, title.c_str(), description.c_str(), text.c_str(), flags);
+        Module.editText && Module.editText($0, $1, $2, $3);
+    }, text.c_str(), flags, (int)(rect.top() * m_scaling), (int)(rect.bottom() * m_scaling));
 }
 
 void WebWindow::applyModifiers(int modifiers)

@@ -39,7 +39,7 @@ public:
     std::string getPlatformType() override { return "WEB-WebGL"; }
 
     void displayFatalError(const std::string& message) override;
-    void showTextEditor(const std::string& title, const std::string& description, const std::string& text, int flags) override;
+    void editText(const std::string& text, int flags, const Rect& rect);
     void handleTextInput(std::string text) override;
 
     // called by the page (see web/shell.html) and by the DOM event callbacks
