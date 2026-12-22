@@ -19,6 +19,16 @@ PhoneButton < UIWidget
     image-smooth: true
     phantom: true
 
+PhoneAttackButton < PhoneButton
+  size: 154 48
+
+  $on:
+    background-color: #4a1e1ecc
+    border: 1 #ff4040
+
+  $pressed:
+    background-color: #555555ee
+
 PhoneBar < UIWidget
   size: 230 17
   background-color: #14141499
@@ -165,17 +175,18 @@ UIWidget
       image-smooth: true
       phantom: true
 
+  PhoneAttackButton
+    id: attack
+
   UIWidget
     id: buttons
     phantom: true
     focusable: false
-    size: 191 44
+    size: 142 44
     layout:
       type: horizontalBox
       spacing: 5
 
-    PhoneButton
-      id: attack
     PhoneButton
       id: chat
     PhoneButton

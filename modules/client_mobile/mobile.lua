@@ -3,12 +3,18 @@
 -- and adds big controls on top. Nothing here runs on a computer.
 --
 -- Everything is laid out from the size of the screen in layout(). Sideways: walk
--- pad left, action buttons right. Upright: the same, with the four buttons above
--- the action buttons. The map always fills the screen.
+-- pad left, action buttons right, the attack button on top of them. Upright: the
+-- same, with chat, bag and menu next to the attack button. The map always fills the
+-- screen. The player picks the size of the walk pad and the action buttons.
 
 local SCALE = webUiScale and webUiScale() or 2 -- screen pixels for each interface pixel
-local PAD = 144
-local SLOT = 48
+local SIZES = { "Small", "Normal", "Big" }
+local PADS = { 116, 144, 172 }
+local SLOT_SIZES = { 40, 48, 56 }
+local PAD = PADS[2] -- set in layout()
+local SLOT = SLOT_SIZES[2]
+local ATTACK = 48
+local BUTTONS = 142 -- the width of the row with chat, bag and menu
 local SLOT_GAP = 5
 local SLOTS = 9
 local TARGETS = 4
@@ -31,6 +37,7 @@ local idle = 0
 local lines = {}
 local targets = {}
 local oldFunctions = {}
+local held = nil -- the picture of an item that is being dragged
 
 -- Light Mode: the page (web/shell.html) decides and remembers it, and draws fewer
 -- pixels. Here: plain sprites (a third less memory, no work to sharpen each new
@@ -89,6 +96,31 @@ if webCall then
 	end
 end
 
+-- 1 to 3, kept in the settings of this phone
+local function sizeOf(name)
+	return math.max(1, math.min(#SIZES, g_settings.getNumber(name, 2)))
+end
+
+local function nextSize(name)
+	g_settings.set(name, sizeOf(name) % #SIZES + 1)
+	g_settings.save()
+
+	if webCall then
+		webCall("save", 0)
+	end
+
+	overlay.sheet.tiles:destroyChildren()
+	layout()
+end
+
+function changeSlotSize()
+	nextSize("phoneSlotSize")
+end
+
+function changePadSize()
+	nextSize("phonePadSize")
+end
+
 local function inset(side)
 	return webInset and math.floor(webInset(side) / currentScale) or 0
 end
@@ -119,11 +151,13 @@ function init()
 
 	overlay = g_ui.displayUI("mobile")
 
-	for id, icon in pairs({ attack = "attack", chat = "chat", bag = "bag", menu = "menu" }) do
+	overlay.attack.icon:setImageSource("/images/game/mobile/phone_attack")
+
+	for id, icon in pairs({ chat = "chat", bag = "bag", menu = "menu" }) do
 		overlay.buttons[id].icon:setImageSource("/images/game/mobile/phone_" .. icon)
 	end
 
-	overlay.buttons.attack.onClick = function () attackNext() end
+	overlay.attack.onClick = function () attackNext() end
 	overlay.buttons.chat.onClick = function () toggle("chat") end
 	overlay.buttons.bag.onClick = function () toggle("bag") end
 	overlay.buttons.menu.onClick = function () toggle("menu") end
@@ -427,6 +461,11 @@ local WINDOWS = { UIWindow = true, UIMessageBox = true }
 function watchScreen()
 	applyLight()
 
+	-- the backpack can close or change in the middle of a drag
+	if held and not g_ui.getDraggingWidget() then
+		dropHeld()
+	end
+
 	local root = g_ui.getRootWidget()
 	local width = root:getWidth() * currentScale
 	local height = root:getHeight() * currentScale
@@ -550,11 +589,23 @@ function layout()
 	local mapWidth = upright and 84 or 192
 
 	place(overlay.map, right - side - mapWidth, top + 6, mapWidth, 84)
+	-- the sizes the player chose, or the largest that fit on this screen
+	PAD = PADS[sizeOf("phonePadSize")]
+	SLOT = SLOT_SIZES[sizeOf("phoneSlotSize")]
+	SLOT = math.min(SLOT, math.floor((bottom - top - 6 - 84 - 6 - ATTACK - SLOT_GAP - 24 - SLOT_GAP * 2) / 3))
+
+	while PAD + SLOT * 3 + SLOT_GAP * 2 + side * 2 + 14 > right - left do
+		PAD = PAD - 4
+		SLOT = SLOT - 1
+	end
+
+	overlay.pad.stick:setSize({ width = math.floor(PAD * 0.39), height = math.floor(PAD * 0.39) })
+
 	-- walk pad
 	local padX = left + side + 6
 	local padY = bottom - PAD - (upright and 30 or 8)
 
-	place(overlay.pad, padX, padY)
+	place(overlay.pad, padX, padY, PAD, PAD)
 
 	-- action buttons
 	local grid = SLOT * 3 + SLOT_GAP * 2
@@ -564,10 +615,12 @@ function layout()
 	place(overlay.slots, slotsX, slotsY, grid, grid)
 	placeSlots()
 
+	place(overlay.attack, slotsX, slotsY - SLOT_GAP - ATTACK, grid, ATTACK)
+
 	if upright then
-		place(overlay.buttons, right - side - 191, slotsY - 52)
+		place(overlay.buttons, slotsX - 8 - BUTTONS, slotsY - SLOT_GAP - ATTACK + 2)
 	else
-		place(overlay.buttons, right - side - mapWidth - 199, top + 6)
+		place(overlay.buttons, right - side - mapWidth - BUTTONS - 8, top + 6)
 	end
 
 	-- as many targets as there is room for above the walk pad
@@ -597,8 +650,8 @@ function layout()
 	end
 
 	local panelsWidth = panelWidth * panelCount
-	-- upright the character stands just above it
-	local panelsTop = upright and math.floor(height / 2) + 36 or 0
+	-- upright the character stands just above the buttons on top of it
+	local panelsTop = upright and math.floor(height / 2) + 36 + ATTACK + SLOT_GAP or 0
 
 	windowPlaces.panels = { right - panelsWidth, panelsTop, panelsWidth, bottom - panelsTop }
 
@@ -686,18 +739,31 @@ function showOpen()
 		end
 	end
 
+	-- with the bag open the buttons stay in reach next to it
+	local attack, slots = overlay.attack, overlay.slots
+
+	attack:setVisible(not menu and not chat)
+
 	if bag then
 		panels:raise()
-		-- keep the button that closes it in reach
+
 		if upright then
-			overlay.buttons:setY(panels:getY() - 52)
+			attack:setY(panels:getY() - SLOT_GAP - ATTACK)
 		else
-			overlay.buttons:setX(panels:getX() - 199)
+			attack:setX(panels:getX() - 8 - attack:getWidth())
+			attack:setY(panels:getY() + panels:getHeight() - ATTACK - 8)
+			overlay.buttons:setX(panels:getX() - BUTTONS - 8)
 		end
-	elseif upright then
-		overlay.buttons:setY(overlay.slots:getY() - 52)
 	else
-		overlay.buttons:setX(overlay.map:getX() - 199)
+		attack:setPosition({ x = slots:getX(), y = slots:getY() - SLOT_GAP - ATTACK })
+
+		if not upright then
+			overlay.buttons:setX(overlay.map:getX() - BUTTONS - 8)
+		end
+	end
+
+	if upright then
+		overlay.buttons:setY(attack:getY() + 2)
 	end
 
 	if chat then
@@ -774,11 +840,12 @@ function placeSlots()
 
 		local grid = UIGridLayout.create(bar.tabBar)
 
-		grid:setCellSize({ width = SLOT, height = SLOT })
 		grid:setCellSpacing(SLOT_GAP)
 		grid:setNumColumns(3)
 		bar.tabBar:setLayout(grid)
 	end
+
+	bar.tabBar:getLayout():setCellSize({ width = SLOT, height = SLOT })
 
 	bar:setOn(true)
 	bar:show()
@@ -845,7 +912,7 @@ local PAD_DIRECTIONS = {
 local function padDirection()
 	local offset = webPadOffset()
 
-	if offset.x * offset.x + offset.y * offset.y < 14 * 14 then
+	if offset.x * offset.x + offset.y * offset.y < (PAD / 10) ^ 2 then
 		return nil, offset
 	end
 
@@ -879,7 +946,7 @@ function walk()
 
 	local direction, offset = padDirection()
 	local length = math.max(1, math.sqrt(offset.x * offset.x + offset.y * offset.y))
-	local reach = math.min(length, 46) / length
+	local reach = math.min(length, PAD * 0.32) / length
 
 	overlay.pad.stick:setMarginLeft(math.floor(offset.x * reach))
 	overlay.pad.stick:setMarginTop(math.floor(offset.y * reach))
@@ -946,6 +1013,17 @@ function replaceFunctions()
 		return oldFunctions.processMouseAction(menuPosition, button, autoWalkPos, lookThing, useThing, creatureThing, attackCreature, marking)
 	end
 
+	-- the pointer of a computer shows that a rune is chosen, a finger does not
+	oldFunctions.startUseWith = game.startUseWith
+
+	function game.startUseWith(thing, subType)
+		oldFunctions.startUseWith(thing, subType)
+
+		if thing then
+			modules.game_textmessage.displayGameMessage(tr("Tap where you want to use it."))
+		end
+	end
+
 	-- bags open under the equipment, and next to it when that is full
 	oldFunctions.getContainerPanel = game.getContainerPanel
 
@@ -991,6 +1069,80 @@ function replaceFunctions()
 	function game.refreshViewMode()
 		oldFunctions.refreshViewMode()
 		addEvent(layout)
+	end
+
+	-- a rune, a potion or a rope that is let go on a creature is
+	-- used on it, the same way as tapping it and then the creature. It comes from
+	-- the open backpack, so the server counts it as cast by hand (rune_hand.lua).
+	-- Let go anywhere else it is moved, as before.
+	local map = game.getMapPanel()
+
+	oldFunctions.mapDrop = map.onDrop
+
+	function map:onDrop(widget, mousePos)
+		local thing = widget and widget.currentDragThing
+
+		if overlay and thing and thing:isItem() and thing:isMultiUse() and thing:getPosition().x == 65535 then
+			local tile = self:getTile(mousePos)
+			local player = g_game.getLocalPlayer()
+			local creature = nil
+
+			for _, one in ipairs(tile and tile:getCreatures() or {}) do
+				creature = one == player and one or creature or one
+			end
+
+			if creature then
+				g_game.useWith(thing, creature)
+
+				return true
+			end
+		end
+
+		return oldFunctions.mapDrop(self, widget, mousePos)
+	end
+
+	-- the item follows the finger, a little above it so the thumb does not hide it
+	oldFunctions.itemDragEnter = UIItem.onDragEnter
+	oldFunctions.itemDragMove = UIItem.onDragMove
+	oldFunctions.itemDragLeave = UIItem.onDragLeave
+
+	function UIItem:onDragEnter(mousePos)
+		local started = oldFunctions.itemDragEnter(self, mousePos)
+
+		if started and overlay then
+			dropHeld()
+
+			held = g_ui.createWidget("UIItem", g_ui.getRootWidget())
+			held:setItemId(self:getItem():getId())
+			held:setSize({ width = 44, height = 44 })
+			held:setPhantom(true)
+			held:setPosition({ x = mousePos.x - 22, y = mousePos.y - 44 })
+		end
+
+		return started
+	end
+
+	function UIItem:onDragMove(mousePos, mouseMoved)
+		if held then
+			held:setPosition({ x = mousePos.x - 22, y = mousePos.y - 44 })
+			held:raise()
+		end
+
+		return oldFunctions.itemDragMove and oldFunctions.itemDragMove(self, mousePos, mouseMoved)
+	end
+
+	function UIItem:onDragLeave(droppedWidget, mousePos)
+		dropHeld()
+
+		return oldFunctions.itemDragLeave(self, droppedWidget, mousePos)
+	end
+end
+
+function dropHeld()
+	if held then
+		held:destroy()
+
+		held = nil
 	end
 end
 
@@ -1049,6 +1201,9 @@ function updateTargets()
 	local target = g_game.getAttackingCreature()
 	local found = nearestMonsters()
 
+	overlay.attack:setOn(target ~= nil)
+	overlay.attack:setOpacity((target or #found > 0) and 1 or 0.55)
+
 	-- the creature under attack always has a place
 	for index = targetRows + 1, #found do
 		if found[index].creature == target then
@@ -1089,24 +1244,51 @@ function updateTargets()
 	end
 end
 
+-- Each tap goes on to the nearest monster that did not have its turn yet. Monsters
+-- walk, so "the next one in the list" would jump between the same two.
+local turns = {}
+
 function attackNext(previous)
 	local found = nearestMonsters()
+	local target = g_game.getAttackingCreature()
 
-	if #found == 0 then
-		return
+	if target then
+		table.removevalue(turns, target:getId())
+		table.insert(turns, target:getId())
 	end
 
-	local target = g_game.getAttackingCreature()
-	local nextIndex = 1
+	if previous then
+		-- back to the one before
+		for index = #turns - (target and 1 or 0), 1, -1 do
+			for _, entry in ipairs(found) do
+				if entry.id == turns[index] and entry.creature ~= target then
+					table.remove(turns)
+					g_game.attack(entry.creature)
 
-	for index, entry in ipairs(found) do
-		if entry.creature == target then
-			nextIndex = previous and (index - 2) % #found + 1 or index % #found + 1
+					return
+				end
+			end
 		end
 	end
 
-	if found[nextIndex].creature ~= target then
-		g_game.attack(found[nextIndex].creature)
+	local oldest = nil
+
+	for _, entry in ipairs(found) do
+		if entry.creature ~= target then
+			local turn = table.find(turns, entry.id) or 0
+
+			if not oldest or turn < oldest.turn then
+				oldest = { creature = entry.creature, turn = turn }
+			end
+		end
+	end
+
+	if oldest then
+		g_game.attack(oldest.creature)
+	end
+
+	while #turns > 30 do
+		table.remove(turns, 1)
 	end
 end
 
@@ -1224,7 +1406,9 @@ local MENU = {
 	{ "Store", "game_store", "toggle", "/images/store/icon-tibiastore", whole = true },
 	{ "Item Bazaar", "game_bazaar", "toggle", "/images/store/icon-itembazaar", whole = true },
 	{ "Char Bazaar", "game_characterbazaar", "toggle", "/images/store/icon-characterbazaar", whole = true },
-	{ "Light Mode", "client_mobile", "toggleLight", "/images/topbuttons/particles", isOn = function () return light end },
+	{ "Hotkeys", "client_mobile", "changeSlotSize", "/images/topbuttons/hotkeys", stay = true, state = function () return SIZES[sizeOf("phoneSlotSize")] end },
+	{ "Walk Pad", "client_mobile", "changePadSize", "/images/topbuttons/zoomin", stay = true, state = function () return SIZES[sizeOf("phonePadSize")] end },
+	{ "Light Mode", "client_mobile", "toggleLight", "/images/topbuttons/particles", state = function () return light and "On" end },
 	{ "Speed", "client_mobile", "toggleSpeed", "/images/topbuttons/analyzers" },
 	{ "Options", "client_options", "toggle", "/images/topbuttons/options" },
 	{ "Log Out", "game_interface", "tryLogout", "/images/topbuttons/logout" }
@@ -1254,7 +1438,9 @@ function fillMenu()
 	for _, entry in ipairs(menuEntries()) do
 		local tile = g_ui.createWidget("PhoneTile", tiles)
 
-		tile.name:setText(entry[1] .. (entry.isOn and entry.isOn() and ": On" or ""))
+		local state = entry.state and entry.state()
+
+		tile.name:setText(entry[1] .. (state and ": " .. state or ""))
 		tile.icon:setImageSource(entry[4])
 
 		if not entry.whole then
@@ -1262,8 +1448,8 @@ function fillMenu()
 		end
 
 		function tile.onClick()
-			-- these live in the side panel next to the bag
-			open = entry.panel and "bag" or nil
+			-- these live in the side panel next to the bag; a size can be tapped again
+			open = entry.panel and "bag" or entry.stay and "menu" or nil
 
 			showOpen()
 			modules[entry[2]][entry[3]]()

@@ -133,7 +133,8 @@
       // true once, right after the page switched Light Mode on by itself
       lightNews: function () { var news = lightNews; lightNews = false; return news; },
       speed: function () { speed.shown = !speed.shown; showSpeed(); return speed.shown; },
-      ping: function (value) { speed.ping = value; }
+      ping: function (value) { speed.ping = value; },
+      save: function () { saveSettings(); }
     },
     onSpeed: watchSpeed,
     pollHidden: function () { Module._web_poll(); }
