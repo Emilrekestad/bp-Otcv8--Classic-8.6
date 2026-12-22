@@ -425,6 +425,26 @@ bool GraphicalApplication::webSkipFrame()
     return false;
 }
 
+// Once a second the page gets how many pictures there were, how long one took on
+// average and at worst (in tenths of a millisecond), and if a player is in the game.
+void GraphicalApplication::webReportSpeed(ticks_t work, bool online)
+{
+    static ticks_t since = stdext::micros(), total = 0, worst = 0;
+    static int pictures = 0;
+
+    pictures += 1;
+    total += work;
+    worst = std::max<ticks_t>(worst, work);
+
+    const ticks_t now = stdext::micros();
+    if (now - since < 1000000)
+        return;
+    EM_ASM({ Module.onSpeed && Module.onSpeed($0, $1 / 10, $2 / 10, $3); },
+        pictures * 1000000.0 / (now - since), (int)(total / pictures / 100), (int)(worst / 100), online);
+    since = now;
+    total = worst = pictures = 0;
+}
+
 // One turn of what run() splits over two threads: game logic, then drawing.
 void GraphicalApplication::webFrame()
 {
@@ -440,6 +460,7 @@ void GraphicalApplication::webFrame()
     m_iteration += 1;
     m_processingFrames.addFrame();
     const ticks_t frameStart = stdext::millis();
+    const ticks_t workStart = stdext::micros();
     webPoll();
 
     const ticks_t renderStart = stdext::millis();
@@ -504,6 +525,7 @@ void GraphicalApplication::webFrame()
     g_graphs[GRAPH_GPU_CALLS].addValue(g_painter->calls());
     g_graphs[GRAPH_GPU_DRAWS].addValue(g_painter->draws());
     g_graphs[GRAPH_TOTAL_FRAME_TIME].addValue(stdext::millis() - frameStart);
+    webReportSpeed(stdext::micros() - workStart, online);
 }
 #endif
 

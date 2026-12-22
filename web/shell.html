@@ -29,6 +29,8 @@
   #editor input, #editor textarea { width: 100%; height: 30px; font-size: 16px; caret-color: transparent; border: 0; padding: 0; }
   #hint { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 14px; background: #333333; border: 1px solid #000; box-shadow: 0 0 0 1px #5a5a5a; color: #dfdfdf; z-index: 2; }
   #hint button { background: none; border: 0; color: #dfdfdf; font-size: 20px; padding: 4px 8px; }
+  #speed { position: fixed; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; width: max-content; padding: 5px 9px; background: rgba(0, 0, 0, .75); color: #dfdfdf; font: 11px/15px ui-monospace, Menlo, Consolas, monospace; white-space: pre; pointer-events: none; z-index: 2; }
+  @media (orientation: portrait) { #speed { top: calc(100px + env(safe-area-inset-top)); bottom: auto; } }
   #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 </style>
 </head>
@@ -40,6 +42,7 @@
 </div>
 <form id="editor" autocomplete="off"></form>
 <div id="hint"><span>Full screen: tap Share, then <b>Add to Home Screen</b>, and open the game from there.</span><button type="button" aria-label="Close">&times;</button></div>
+<div id="speed"></div>
 <div id="safe"></div>
 <script>
 (function () {
@@ -55,6 +58,18 @@
   var running = false;
   var edited = false, shift = 0, editorTop = 0, editorBottom = 0; // the phone's keyboard
 
+  // ---- Light Mode, for weak phones: fewer pixels, half the pictures, plain sprites ----
+  // The player's own choice ('on', 'off') wins. 'auto' was set by watchSpeed below.
+  function keep(name, value) {
+    try {
+      if (value === undefined) return localStorage.getItem(name);
+      localStorage.setItem(name, value);
+    } catch (e) {}
+    return null;
+  }
+  var lightChoice = keep('light');
+  var light = mobile && (lightChoice ? lightChoice !== 'off' : navigator.deviceMemory <= 3);
+
   // Canvas pixels for each CSS pixel. A phone draws every pixel it has, so text is
   // sharp, unless it is weak or that would be too many. On a computer whole steps
   // are left to the browser: a Retina Mac draws a quarter of the pixels, and the
@@ -63,7 +78,7 @@
     var ratio = window.devicePixelRatio || 1;
     if (!mobile) return ratio / Math.max(1, Math.floor(ratio));
     var most = Math.sqrt(4.2e6 / (screen.width * screen.height));
-    return Math.min(ratio, Math.max(1, most), navigator.deviceMemory <= 3 ? 2 : 4);
+    return Math.min(ratio, Math.max(1, most), light ? 2 : 4);
   }
 
   var Module = window.Module = {
@@ -88,8 +103,67 @@
       var name = ['paddingLeft', 'paddingTop', 'paddingRight', 'paddingBottom'][side];
       return Math.round(parseFloat(getComputedStyle(document.getElementById('safe'))[name]) * Module.renderScale) || 0;
     },
+    // called by modules/client_mobile through webCall
+    fromGame: {
+      // -1 asks, 0 and 1 are the player's choice
+      light: function (value) {
+        if (value >= 0) setLight(!!value, value ? 'on' : 'off');
+        return light;
+      },
+      // true once, right after the page switched Light Mode on by itself
+      lightNews: function () { var news = lightNews; lightNews = false; return news; },
+      speed: function () { speed.shown = !speed.shown; showSpeed(); return speed.shown; },
+      ping: function (value) { speed.ping = value; }
+    },
+    onSpeed: watchSpeed,
     pollHidden: function () { Module._web_poll(); }
   };
+
+  var lightNews = false;
+  function setLight(on, choice) {
+    light = on;
+    keep('light', choice);
+    Module.renderScale = renderScale();
+    Module.uiScale = Math.min(4, Math.max(1, Math.round(Module.renderScale)));
+    dispatchEvent(new Event('resize'));
+    showSpeed();
+  }
+
+  // ---- how fast it runs: the engine reports once a second ----
+  var speed = { shown: query.has('speed'), start: 0, ping: 0, now: null, seconds: 0, pictures: 0, slow: 0, worst: 0, last: [] };
+  function watchSpeed(pictures, work, worst, online) {
+    speed.now = [pictures, work, worst];
+    if (!online || document.hidden) {
+      speed.last = [];
+    } else {
+      // the first seconds in the world fetch and unpack everything in sight
+      speed.last.push(pictures);
+      if (speed.last.length > 10) {
+        speed.seconds++;
+        speed.pictures += pictures;
+        speed.worst = Math.max(speed.worst, worst);
+        if (pictures < (light ? 25 : 45)) speed.slow++;
+      }
+      // twenty slow seconds in a row: this phone needs Light Mode
+      if (speed.last.length > 30) speed.last.splice(10, 1);
+      if (mobile && !light && keep('light') !== 'off' && speed.last.length === 30 &&
+          speed.last.slice(10).every(function (n) { return n < 45; })) {
+        lightNews = true;
+        setLight(true, 'auto');
+        speed.last = [];
+      }
+    }
+    showSpeed();
+  }
+  function showSpeed() {
+    var box = document.getElementById('speed');
+    box.style.display = speed.shown ? 'block' : 'none';
+    if (!speed.shown || !speed.now) return;
+    var n = speed.now, text = Math.round(n[0]) + ' fps  ' + n[1].toFixed(1) + ' ms  worst ' + Math.round(n[2]) + ' ms  ping ' + (speed.ping > 0 ? speed.ping : '-') + '\n';
+    text += speed.seconds ? 'in game ' + Math.floor(speed.seconds / 60) + ':' + ('0' + speed.seconds % 60).slice(-2) + '  average ' + Math.round(speed.pictures / speed.seconds) + ' fps  slow ' + Math.round(100 * speed.slow / speed.seconds) + '%  worst ' + Math.round(speed.worst) + ' ms' : 'in game: wait 10 seconds';
+    text += '\nstart ' + (speed.start / 1000).toFixed(1) + ' s  memory ' + Math.round(Module.HEAPU8.length / 1048576) + ' MB  ' + canvas.width + 'x' + canvas.height + '  light ' + (light ? 'on' : 'off');
+    box.textContent = text;
+  }
 
   function stop(text) {
     running = false;
@@ -201,6 +275,7 @@
     requestAnimationFrame(function next() {
       if (++frames < 4) return requestAnimationFrame(next);
       if (running) document.getElementById('loading').className = 'done';
+      speed.start = performance.now();
     });
   }
 

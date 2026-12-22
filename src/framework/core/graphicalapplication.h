@@ -43,6 +43,7 @@ public:
     void webFrame();
     void webPoll();
     bool webSkipFrame();
+    void webReportSpeed(ticks_t work, bool online);
 #endif
     void poll();
     void pollGraphics();

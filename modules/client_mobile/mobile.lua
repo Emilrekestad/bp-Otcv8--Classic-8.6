@@ -16,6 +16,7 @@ local LINES = 3
 local LINE_TIME = 8000
 local WALK_EVENT = 30
 local SCREEN_EVENT = 250
+local LIGHT_FPS = 30
 
 local overlay = nil
 local walkEvent, screenEvent = nil
@@ -30,6 +31,63 @@ local idle = 0
 local lines = {}
 local targets = {}
 local oldFunctions = {}
+
+-- Light Mode: the page (web/shell.html) decides and remembers it, and draws fewer
+-- pixels. Here: plain sprites (a third less memory, no work to sharpen each new
+-- one), half as many pictures, and a home screen that stands still.
+light = false
+
+function applyLight()
+	if not webCall then
+		return
+	end
+
+	local on = webCall("light", -1) == 1
+	local options = modules.client_options
+	local changed = on ~= light
+
+	light = on
+
+	if changed or on then
+		-- again and again: the options set their own values when they load
+		g_sprites.setScaleFactor((on or not options.getOption("hdmodeBox")) and 1 or 2)
+		g_app.setMaxFps(on and LIGHT_FPS or options.getOption("backgroundFrameRate"))
+	end
+
+	if changed then
+		SCALE = webUiScale()
+
+		local background = modules.client_background and modules.client_background.getBackground()
+
+		if background and background:getChildById("meadowLayer") then
+			background.meadowLayer:setVisible(not on)
+		end
+
+		overlay.sheet.tiles:destroyChildren()
+
+		if g_game.isOnline() then
+			layout()
+		end
+	end
+
+	if webCall("lightNews", 0) == 1 then
+		modules.game_textmessage.displayGameMessage(tr("The game was slow on this phone, so Light Mode is on now. You can turn it off in the menu."))
+	end
+
+	if g_game.isOnline() then
+		webCall("ping", g_game.getPing())
+	end
+end
+
+if webCall then
+	function toggleLight()
+		webCall("light", light and 0 or 1)
+	end
+
+	function toggleSpeed()
+		webCall("speed", 0)
+	end
+end
 
 local function inset(side)
 	return webInset and math.floor(webInset(side) / currentScale) or 0
@@ -365,6 +423,8 @@ end
 local WINDOWS = { UIWindow = true, UIMessageBox = true }
 
 function watchScreen()
+	applyLight()
+
 	local root = g_ui.getRootWidget()
 	local width = root:getWidth() * currentScale
 	local height = root:getHeight() * currentScale
@@ -1162,6 +1222,8 @@ local MENU = {
 	{ "Store", "game_store", "toggle", "/images/store/icon-tibiastore", whole = true },
 	{ "Item Bazaar", "game_bazaar", "toggle", "/images/store/icon-itembazaar", whole = true },
 	{ "Char Bazaar", "game_characterbazaar", "toggle", "/images/store/icon-characterbazaar", whole = true },
+	{ "Light Mode", "client_mobile", "toggleLight", "/images/topbuttons/particles", isOn = function () return light end },
+	{ "Speed", "client_mobile", "toggleSpeed", "/images/topbuttons/analyzers" },
 	{ "Options", "client_options", "toggle", "/images/topbuttons/options" },
 	{ "Log Out", "game_interface", "tryLogout", "/images/topbuttons/logout" }
 }
@@ -1190,7 +1252,7 @@ function fillMenu()
 	for _, entry in ipairs(menuEntries()) do
 		local tile = g_ui.createWidget("PhoneTile", tiles)
 
-		tile.name:setText(entry[1])
+		tile.name:setText(entry[1] .. (entry.isOn and entry.isOn() and ": On" or ""))
 		tile.icon:setImageSource(entry[4])
 
 		if not entry.whole then

@@ -83,6 +83,10 @@ void Application::registerLuaFunctions()
     g_lua.bindGlobalFunction("webPadOffset", [] { return WebWindow::instance().getTouchPadOffset(); });
     // interface pixels: how many canvas pixels each should take on this screen
     g_lua.bindGlobalFunction("webUiScale", [] { return EM_ASM_INT({ return Module.uiScale || 1; }); });
+    // for client_mobile: Module.fromGame in web/shell.html (Light Mode, the speed display)
+    g_lua.bindGlobalFunction("webCall", [](const std::string& name, int value) {
+        return EM_ASM_INT({ return Module.fromGame[UTF8ToString($0)]($1) | 0; }, name.c_str(), value);
+    });
     g_lua.bindGlobalFunction("webInset", [](int side) { return EM_ASM_INT({ return Module.inset ? Module.inset($0) : 0; }, side); });
 #endif
     g_lua.bindGlobalFunction("torect", [](const std::string& v) { return stdext::from_string<Rect>(v); });
