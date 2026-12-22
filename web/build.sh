@@ -48,6 +48,8 @@ cp "$things/860/Tibia.dat" "$things/860/Tibia.otfi" "$work/things/860/"
 python3 "$web/tools/split_spr.py" "$things/860/Tibia.spr" "$work/things/860/Tibia.spr" "$out/sprites"
 python3 "$web/tools/package_data.py" "$client" "$work/things" "$out/data.zip"
 cp "$work"/obj/backpackot.{js,wasm} "$out/"
-cp "$web/shell.html" "$out/index.html"
+# browsers keep sprite files for a week: a new Tibia.spr needs new addresses
+sprites=$(md5sum "$things/860/Tibia.spr" | cut -c1-8)
+sed "s/@SPRITES@/$sprites/" "$web/shell.html" > "$out/index.html"
 cp "$web/icon.png" "$web/app.webmanifest" "$out/"
 gzip -9nkf "$out/backpackot.js" "$out/backpackot.wasm"  # for nginx's gzip_static

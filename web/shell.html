@@ -57,7 +57,7 @@
     gameSocketUrl: function (port) {
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base.pathname + 'ws/' + port;
     },
-    spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + '.spr'; },
+    spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + '.spr?v=@SPRITES@'; },
     print: function (text) { console.log(text); },
     printErr: function (text) { console.warn(text); },
     onFatalError: function (text) { stop(text); },
