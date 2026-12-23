@@ -1385,7 +1385,7 @@ function replaceFunctions()
 				local from = player:getPosition()
 
 				if from.z == autoWalkPos.z and math.max(math.abs(from.x - autoWalkPos.x), math.abs(from.y - autoWalkPos.y)) <= 1 then
-					g_game.open(useThing)
+					openOnGround(useThing, autoWalkPos)
 
 					return true
 				end

@@ -18,6 +18,7 @@ local visible = false
 local byItself = nil -- a corpse opened the bag: it closes with the corpse
 local since = 0 -- when this character came in
 local waiting = false
+local ground = nil -- the corpse or chest the player tapped: position, id, tries
 
 -- slot on the body: column, row, picture while it is empty
 local BODY = {
@@ -129,7 +130,7 @@ function bagOffline()
 		widget:destroy()
 	end
 
-	bag, gear, room = nil
+	bag, gear, room, ground = nil
 end
 
 function isBagOpen()
@@ -138,7 +139,8 @@ end
 
 -- the key under the thumb
 function toggleBag()
-	local open = not isBagOpen()
+	-- shown but empty, after a change of backpack: open the new one
+	local open = not isBagOpen() or #containers() == 0
 
 	byItself = nil
 
@@ -151,11 +153,63 @@ function toggleBag()
 	showOpen()
 end
 
+-- a corpse or a chest next to the player
+function openOnGround(thing, position)
+	-- a second tap closes it
+	local again = ground and ground.id and g_game.getContainer(ground.id) and ground.position.x == position.x and ground.position.y == position.y and ground.position.z == position.z
+
+	ground = not again and { position = position } or nil
+
+	g_game.open(thing)
+end
+
+-- A fresh corpse turns into an older one after a few seconds, and the server closes it
+-- on the screen then. Open it again, so the loot stays under the thumb. The server may
+-- still count it as open: then the first try only closes it, so there are two.
+local openAgain
+
+function openAgain(corpse)
+	local player = g_game.getLocalPlayer()
+	local from = player and player:getPosition()
+	local at = corpse.position
+
+	corpse.waiting = false
+
+	if ground ~= corpse or corpse.id then
+		return
+	end
+
+	corpse.tries = (corpse.tries or 0) + 1
+
+	if not bag or not from or from.z ~= at.z or math.max(math.abs(from.x - at.x), math.abs(from.y - at.y)) > 1 then
+		ground = nil
+
+		return
+	end
+
+	local tile = g_map.getTile(at)
+	local thing = tile and tile:getTopUseThing()
+
+	if thing and thing:isContainer() then
+		g_game.open(thing)
+	end
+
+	if corpse.tries < 2 then
+		corpse.waiting = true
+
+		scheduleEvent(function () openAgain(corpse) end, 500)
+	end
+end
+
 -- A corpse or a chest the player opens shows itself. What the server opens again by
 -- itself at the login does not.
 function onBagOpen(container, previous)
 	if not bag then
 		return
+	end
+
+	if ground and not ground.id then
+		ground.id = container:getId()
 	end
 
 	if g_clock.millis() - since > 3000 then
@@ -170,6 +224,20 @@ function onBagOpen(container, previous)
 end
 
 function onBagClose(container)
+	if ground and ground.id == container:getId() then
+		local corpse = ground
+
+		corpse.id = nil
+
+		if (corpse.tries or 0) >= 2 then
+			ground = nil
+		elseif not corpse.waiting then
+			corpse.waiting = true
+
+			scheduleEvent(function () openAgain(corpse) end, 200)
+		end
+	end
+
 	if shownId == container:getId() then
 		shownId, page = nil, 0
 	end
@@ -291,6 +359,8 @@ local function fillBag(container, columns, size)
 	local right = width - EDGE - HEAD + 4
 
 	headKey(bag, right, "close", function ()
+		ground = nil
+
 		if byItself and container then
 			g_game.close(container)
 		end
