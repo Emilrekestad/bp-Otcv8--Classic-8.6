@@ -39,7 +39,8 @@ local targets = {}
 local oldFunctions = {}
 local held = nil -- the picture of an item that is being dragged
 local attackX = 0 -- where the slots and the attack button stand when no bag is open
-local aimed = nil -- the thing of a slot that waits for a tap on its target
+local aimed = nil -- the thing that waits for a tap on its target
+local aimedType = nil -- and its subtype
 
 -- Light Mode: the page (web/shell.html) decides and remembers it, and draws fewer
 -- pixels. Here: plain sprites (a third less memory, no work to sharpen each new
@@ -1017,6 +1018,36 @@ local function sayAimed(thing)
 	end
 end
 
+-- The crosshair is gone after this tap. A key does what it always does, so the same
+-- rune key again only takes the crosshair out again; the pad keeps it.
+function tapWhileAiming(control, thing)
+	while control and control ~= overlay do
+		local widget = control
+
+		if widget == overlay.pad then
+			addEvent(function ()
+				modules.game_interface.startUseWith(thing, aimedType)
+			end)
+
+			return
+		end
+
+		local act = widget.phone and widget.callback or widget.onClick
+
+		if act then
+			addEvent(function ()
+				if overlay and not widget:isDestroyed() then
+					act(widget)
+				end
+			end)
+
+			return
+		end
+
+		control = widget:getParent()
+	end
+end
+
 -- the picture of the item follows the finger, a little above it so the thumb does
 -- not hide it
 local function follow(mousePos)
@@ -1166,6 +1197,7 @@ function replaceFunctions()
 		oldFunctions.startUseWith(thing, subType)
 
 		aimed = thing
+		aimedType = subType
 
 		if thing then
 			modules.game_textmessage.displayGameMessage(tr("Tap where you want to use it."))
@@ -1175,9 +1207,21 @@ function replaceFunctions()
 	oldFunctions.onUseWith = game.onUseWith
 
 	function game.onUseWith(clickedWidget, mousePosition)
-		sayAimed(aimed)
+		local thing = aimed
 
 		aimed = nil
+
+		-- A tap on a key, the pad or a button is not a target. Without this it went
+		-- to the ground behind it, and tapping a rune key again and again used runes.
+		local control = overlay and overlay:recursiveGetChildByPos(mousePosition, false)
+
+		if control then
+			tapWhileAiming(control, thing)
+
+			return
+		end
+
+		sayAimed(thing)
 
 		return oldFunctions.onUseWith(clickedWidget, mousePosition)
 	end
