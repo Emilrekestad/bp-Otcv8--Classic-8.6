@@ -10,7 +10,9 @@
  * The server must tell players apart (bans, connection limits). Without BRIDGE_IP
  * every player gets a loopback address of their own, 127.x.y.z, made from the real
  * one: the same player always has the same address, and the game server needs no
- * change. The game server takes 10 connections from one address, and blocks one that
+ * change. A phone or tablet gets 127.16-127.135, a computer 127.136-127.255: the
+ * server allows runes on hotkeys for the first group only (data/lib/runes/rune_hand.lua).
+ * The game server takes 10 connections from one address, and blocks one that
  * opens more than 10 in a row, so a family or a school with more players than that
  * spills over to a second address of its own, then a third. The bridge logs which is which. SAME_ADDRESS=1 turns that off. With
  * BRIDGE_IP=127.0.0.2 the bridge connects from that loopback address and starts
@@ -60,13 +62,21 @@ function playerAddress(request) {
   return address.replace(/^::ffff:/, '');
 }
 
+// The browser names the device itself. A page or an address cannot change that, only
+// somebody who disguises the whole browser. An iPad names itself a Mac, so there the
+// page adds ?touch.
+function isPhone(request) {
+  const agent = request.headers['user-agent'] || '';
+  return /Android|iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && request.url.endsWith('?touch'));
+}
+
 // 127.16.0.0 - 127.255.255.255; the low ones are left for the machine itself. The
 // first address with room is used, so a few players always get the same one.
-function takeLoopback(place) {
+function takeLoopback(place, phone) {
   const now = Date.now();
   for (let group = 0; ; group++) {
     const hash = crypto.createHash('sha256').update(group ? `${place} ${group}` : place).digest();
-    const own = `127.${16 + (hash[0] % 240)}.${hash[1]}.${1 + (hash[2] % 254)}`;
+    const own = `127.${(phone ? 16 : 136) + (hash[0] % 120)}.${hash[1]}.${1 + (hash[2] % 254)}`;
     const seen = loopbacks.get(own) || { open: 0, row: 0, last: 0 };
     if (now - seen.last > ROW_GAP) seen.row = 0;
     if (seen.open >= OPEN_PER_LOOPBACK || seen.row >= ROW_PER_LOOPBACK) continue;
@@ -112,7 +122,7 @@ const server = http.createServer((request, response) => {
 
 server.on('upgrade', (request, socket, head) => {
   socket.on('error', () => {});
-  const match = /\/ws\/(\d+)$/.exec(request.url);
+  const match = /\/ws\/(\d+)(?:\?touch)?$/.exec(request.url);
   const port = match && Number(match[1]);
   if (!ports.has(port)) return refuse(socket, '404 Not Found');
   if (origins.size && !origins.has(request.headers.origin)) return refuse(socket, '403 Forbidden');
@@ -120,13 +130,13 @@ server.on('upgrade', (request, socket, head) => {
   if (!net.isIP(ip)) return refuse(socket, '400 Bad Request');
   const place = placeFor(ip);
   if (place.open >= maxPerIp || place.fresh >= NEW_PER_PLACE) return refuse(socket, '429 Too Many Requests');
-  wss.handleUpgrade(request, socket, head, (ws) => connect(ws, ip, port, place));
+  wss.handleUpgrade(request, socket, head, (ws) => connect(ws, ip, port, place, isPhone(request)));
 });
 
-function connect(ws, ip, port, place) {
+function connect(ws, ip, port, place, phone) {
   place.open++;
   place.fresh++;
-  const own = env.BRIDGE_IP || (env.SAME_ADDRESS === '1' ? undefined : takeLoopback(place.place));
+  const own = env.BRIDGE_IP || (env.SAME_ADDRESS === '1' ? undefined : takeLoopback(place.place, phone));
   if (port !== loginPort) console.log(`${ip} plays as ${own}`);
   const game = net.connect({
     host: gameHost,

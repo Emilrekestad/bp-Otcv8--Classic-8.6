@@ -38,6 +38,8 @@ local lines = {}
 local targets = {}
 local oldFunctions = {}
 local held = nil -- the picture of an item that is being dragged
+local attackX = 0 -- where the slots and the attack button stand when no bag is open
+local aimed = nil -- the thing of a slot that waits for a tap on its target
 
 -- Light Mode: the page (web/shell.html) decides and remembers it, and draws fewer
 -- pixels. Here: plain sprites (a third less memory, no work to sharpen each new
@@ -621,6 +623,8 @@ function layout()
 	place(overlay.slots, slotsX, slotsY, grid, grid)
 	placeSlots()
 
+	attackX = slotsX
+
 	place(overlay.attack, slotsX, slotsY - SLOT_GAP - ATTACK, grid, ATTACK)
 
 	if upright then
@@ -723,9 +727,12 @@ function showOpen()
 	console:setVisible(chat)
 	overlay.sheet:setVisible(menu)
 	overlay.map:setVisible(upright and not chat or not upright and not bag)
-	overlay.slots:setVisible(not bag and not menu and not chat)
+	-- a rune or a rope from the bag can be let go on a slot
+	local filling = bag and held ~= nil and held.forSlot
+
+	overlay.slots:setVisible(filling or not bag and not menu and not chat)
 	overlay.lines:setVisible(not open)
-	overlay.pad:setVisible(not chat and not menu)
+	overlay.pad:setVisible(not chat and not menu and not (filling and upright))
 	overlay.targets:setVisible(not chat and not menu)
 
 	for _, id in ipairs({ "chat", "bag", "menu" }) do
@@ -748,7 +755,13 @@ function showOpen()
 	-- with the bag open the buttons stay in reach next to it
 	local attack, slots = overlay.attack, overlay.slots
 
-	attack:setVisible(not menu and not chat)
+	attack:setVisible(not menu and not chat and not filling)
+
+	if filling then
+		slots:setX(math.max(2, panels:getX() - 8 - slots:getWidth()))
+	else
+		slots:setX(attackX)
+	end
 
 	if bag then
 		panels:raise()
@@ -895,6 +908,13 @@ function placeSlots()
 		if not slot.phone then
 			slot.phone = true
 
+			-- a finger on it brings the picture of the style file back
+			function slot.item.onStyleApply(self)
+				if not slot.callback then
+					self:setImageSource("")
+				end
+			end
+
 			local release = slot.onMouseRelease
 
 			-- an empty slot: a tap opens the same menu as holding it
@@ -966,6 +986,126 @@ end
 
 -- ------------------------------------------------------------------ tapping things
 
+-- Runes on a hotkey are for phones and tablets only, and always aimed by hand
+-- (Emil 2026-12-23). A computer drags them from the backpack. The page knows what it
+-- runs on, the bridge checks it again, and the server believes only the bridge.
+local AIM_OPCODE = 178
+local USE_CROSS = 5 -- ACTION.USE_CROSS in game_actionbar
+local RUNES = { { 3147, 3203 }, { 17112, 17113 }, { 17511, 17512 }, { 21351, 21352 } } -- as in gamelib/items.lua
+
+local function isRune(itemId)
+	for _, range in ipairs(RUNES) do
+		if itemId >= range[1] and itemId <= range[2] then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function runeOnSlot(itemId)
+	return overlay ~= nil and webCall ~= nil and webCall("runeKeys", 0) == 1 and isRune(tonumber(itemId) or 0)
+end
+
+-- A thing from a slot has no place in a bag. The server refuses such a rune unless
+-- it hears right before the use that a finger aimed it.
+local function sayAimed(thing)
+	local protocol = g_game.getProtocolGame()
+
+	if protocol and thing and thing:isItem() and runeOnSlot(thing:getId()) and not thing:getPosition() then
+		protocol:sendExtendedOpcode(AIM_OPCODE, tostring(thing:getId()))
+	end
+end
+
+-- the picture of the item follows the finger, a little above it so the thumb does
+-- not hide it
+local function follow(mousePos)
+	if held then
+		held:setPosition({ x = mousePos.x - 22, y = mousePos.y - 44 })
+		held:raise()
+	end
+end
+
+local function hold(itemId, mousePos)
+	dropHeld()
+
+	held = g_ui.createWidget("UIItem", g_ui.getRootWidget())
+	held:setItemId(itemId)
+	held:setSize({ width = 44, height = 44 })
+	held:setPhantom(true)
+	follow(mousePos)
+end
+
+-- From a slot onto the map: the same as tapping the slot and then the target.
+local function dragFromSlot(slot)
+	local item = slot.item
+	local oldEnter = item.onDragEnter
+
+	function item.onDragEnter(self, mousePos)
+		local thing = self:getItem()
+
+		if not overlay or slot.action ~= USE_CROSS or not thing or not thing:isMultiUse() then
+			return oldEnter(self, mousePos)
+		end
+
+		self.fromSlot = true
+		self.currentDragThing = Item.create(thing:getId())
+
+		hold(thing:getId(), mousePos)
+
+		return true
+	end
+
+	function item.onDragMove(self, mousePos)
+		follow(mousePos)
+
+		return true
+	end
+
+	function item.onDragLeave(self)
+		self.fromSlot = nil
+		self.currentDragThing = nil
+
+		dropHeld()
+
+		return true
+	end
+end
+
+-- From the bag onto a slot. A rune is put there at once, anything else opens the
+-- window where the player says what the slot does with it.
+local function dropOnSlot(slot)
+	function slot.item.onDrop(self, dragged)
+		local thing = dragged and dragged.currentDragThing
+
+		if not overlay or not thing or dragged.fromSlot or not thing:isItem() then
+			return false
+		end
+
+		local itemId = thing:getId()
+
+		-- after the drag has ended: this makes the slot anew
+		addEvent(function ()
+			if not overlay or slot:isDestroyed() then
+				return
+			end
+
+			self:setItemId(itemId)
+
+			local window = runeOnSlot(itemId) and g_ui.getRootWidget():getChildById("assignItemWindow")
+
+			if window then
+				window.buttonOk.onClick()
+			end
+
+			modules.game_actionbar.save()
+			webCall("save", 0)
+		end)
+
+		return true
+	end
+end
+
 -- A tap on a monster attacks it, a tap on a bag or a door uses it, a tap on the
 -- ground walks there. Holding a finger on something opens the full menu.
 function replaceFunctions()
@@ -1025,9 +1165,27 @@ function replaceFunctions()
 	function game.startUseWith(thing, subType)
 		oldFunctions.startUseWith(thing, subType)
 
+		aimed = thing
+
 		if thing then
 			modules.game_textmessage.displayGameMessage(tr("Tap where you want to use it."))
 		end
+	end
+
+	oldFunctions.onUseWith = game.onUseWith
+
+	function game.onUseWith(clickedWidget, mousePosition)
+		sayAimed(aimed)
+
+		aimed = nil
+
+		return oldFunctions.onUseWith(clickedWidget, mousePosition)
+	end
+
+	oldFunctions.isPotionOrRune = ItemsDatabase.isPotionOrRune
+
+	function ItemsDatabase.isPotionOrRune(itemId)
+		return not runeOnSlot(itemId) and oldFunctions.isPotionOrRune(itemId)
 	end
 
 	-- bags open under the equipment, and next to it when that is full
@@ -1062,6 +1220,15 @@ function replaceFunctions()
 	function bars.setupButton(widget)
 		oldFunctions.setupButton(widget)
 
+		-- never on yourself or the target by itself, whatever was chosen in the window
+		if runeOnSlot(widget.item:getItemId()) then
+			widget.action = USE_CROSS
+		end
+
+		dragFromSlot(widget)
+		dropOnSlot(widget)
+		widget.item:removeTooltip() -- a finger does not hover
+
 		-- a slot was filled or emptied
 		if widget.phone then
 			widget.phone = nil
@@ -1088,7 +1255,9 @@ function replaceFunctions()
 	function map:onDrop(widget, mousePos)
 		local thing = widget and widget.currentDragThing
 
-		if overlay and thing and thing:isItem() and thing:isMultiUse() and thing:getPosition().x == 65535 then
+		local fromSlot = widget and widget.fromSlot
+
+		if overlay and thing and thing:isItem() and thing:isMultiUse() and (fromSlot or thing:getPosition().x == 65535) then
 			local tile = self:getTile(mousePos)
 			local player = g_game.getLocalPlayer()
 			local creature = nil
@@ -1097,17 +1266,20 @@ function replaceFunctions()
 				creature = one == player and one or creature or one
 			end
 
-			if creature then
-				g_game.useWith(thing, creature)
+			-- a wall or a bomb goes on an empty square
+			local target = creature or fromSlot and tile and tile:getTopUseThing()
+
+			if target then
+				sayAimed(thing)
+				g_game.useWith(thing, target)
 
 				return true
 			end
 		end
 
-		return oldFunctions.mapDrop(self, widget, mousePos)
+		return fromSlot or oldFunctions.mapDrop(self, widget, mousePos)
 	end
 
-	-- the item follows the finger, a little above it so the thumb does not hide it
 	oldFunctions.itemDragEnter = UIItem.onDragEnter
 	oldFunctions.itemDragMove = UIItem.onDragMove
 	oldFunctions.itemDragLeave = UIItem.onDragLeave
@@ -1116,23 +1288,22 @@ function replaceFunctions()
 		local started = oldFunctions.itemDragEnter(self, mousePos)
 
 		if started and overlay then
-			dropHeld()
+			local thing = self:getItem()
 
-			held = g_ui.createWidget("UIItem", g_ui.getRootWidget())
-			held:setItemId(self:getItem():getId())
-			held:setSize({ width = 44, height = 44 })
-			held:setPhantom(true)
-			held:setPosition({ x = mousePos.x - 22, y = mousePos.y - 44 })
+			hold(thing:getId(), mousePos)
+
+			held.forSlot = open == "bag" and thing:getPosition().x == 65535 and not ItemsDatabase.isPotionOrRune(thing:getId())
+
+			if held.forSlot then
+				showOpen()
+			end
 		end
 
 		return started
 	end
 
 	function UIItem:onDragMove(mousePos, mouseMoved)
-		if held then
-			held:setPosition({ x = mousePos.x - 22, y = mousePos.y - 44 })
-			held:raise()
-		end
+		follow(mousePos)
 
 		return oldFunctions.itemDragMove and oldFunctions.itemDragMove(self, mousePos, mouseMoved)
 	end
@@ -1146,9 +1317,16 @@ end
 
 function dropHeld()
 	if held then
+		local forSlot = held.forSlot
+
 		held:destroy()
 
 		held = nil
+
+		-- the slots leave the bag again
+		if forSlot and overlay then
+			showOpen()
+		end
 	end
 end
 
@@ -1381,6 +1559,7 @@ function updateLines()
 			label:addAnchor(AnchorBottom, below, AnchorTop)
 		else
 			label:addAnchor(AnchorBottom, "parent", AnchorBottom)
+			label:setMarginBottom(18) -- above the white status line
 		end
 
 		label:setId("line" .. index)
