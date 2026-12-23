@@ -491,7 +491,7 @@ function watchScreen()
 		end
 	end
 
-	wanted = math.max(0.75, math.floor(wanted * 20) / 20)
+	wanted = math.max(0.4, math.floor(wanted * 20) / 20)
 
 	if math.abs(wanted - currentScale) > 0.01 then
 		currentScale = wanted
@@ -1625,7 +1625,7 @@ local MENU = {
 	{ "Quests", "game_questlog", "toggle", "/modules/game_sidebuttons/buttons/questlog" },
 	{ "Spells", "game_spelllist", "toggle", "/images/topbuttons/spelllist" },
 	{ "Bestiary", "game_ciclopedia", "toggle", "/modules/game_sidebuttons/buttons/ciclopedia" },
-	{ "Old Man Bao", "game_bao", "toggle", "/modules/game_sidebuttons/buttons/bao_grey" },
+	{ "Master Bao", "game_bao", "toggle", "/modules/game_sidebuttons/buttons/bao_grey" },
 	{ "Proficiency", "game_proficiency", "toggle", "/modules/game_sidebuttons/buttons/proficiency" },
 	{ "Achievements", "game_achievements", "toggle", "/modules/game_sidebuttons/buttons/achievements" },
 	{ "Order", "game_orderdie", "toggle", "/modules/game_sidebuttons/buttons/loyalty" },
