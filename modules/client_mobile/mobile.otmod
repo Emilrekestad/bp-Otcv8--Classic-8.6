@@ -4,6 +4,6 @@ Module
   author: otclient@otclient.ovh
   website: http://otclient.net
   sandboxed: true
-  scripts: [ mobile, bag, edit, assign ]
+  scripts: [ mobile, bag, edit, assign, zoom ]
   @onLoad: init()
   @onUnload: terminate()

@@ -142,6 +142,10 @@
       // the chat key: the keyboard for a line of text. The place of the field on the
       // canvas comes as top * 10000 + bottom
       type: function (place) { editText(0, 4, Math.floor(place / 10000), place % 10000); return 0; },
+      // a window larger than the screen: a finger moves it (modules/client_mobile/zoom.lua)
+      zoom: function (on) { pan.on = !!on; pan.x = pan.y = 0; return 0; },
+      panX: function () { var d = Math.round(pan.x); pan.x -= d; return d; },
+      panY: function () { var d = Math.round(pan.y); pan.y -= d; return d; },
       runeKeys: function () { return mobile && runeKeys; },
       save: function () { saveSettings(); }
     },
@@ -149,6 +153,7 @@
     pollHidden: function () { Module._web_poll(); }
   };
 
+  var pan = { on: false, x: 0, y: 0 };
   var lightNews = false;
   function setLight(on, choice) {
     light = on;
@@ -393,10 +398,46 @@
         }
       };
     }
-    canvas.addEventListener('touchstart', touch(1), { passive: false });
-    canvas.addEventListener('touchmove', touch(0), { passive: false });
-    canvas.addEventListener('touchend', touch(2), { passive: false });
-    canvas.addEventListener('touchcancel', touch(2), { passive: false });
+    var press = touch(1), move = touch(0), release = touch(2), finger = null;
+    // While pan.on, the game hears of a finger only when it is a tap, or when it
+    // stayed in one place first (then it can drag things). Every other move pans.
+    function panned(type) {
+      return function (e) {
+        var inGame = fingers.some(function (f) { return f !== null; });
+        if (!finger && (!pan.on || inGame)) return [move, press, release][type](e);
+        e.preventDefault();
+        if (type === 1) {
+          if (finger) return;
+          var t = e.changedTouches[0];
+          var first = { preventDefault: function () {}, changedTouches: [{ identifier: t.identifier, clientX: t.clientX, clientY: t.clientY }] };
+          finger = { id: t.identifier, x: t.clientX, y: t.clientY, first: first };
+          finger.hold = setTimeout(function () { finger = null; press(first); }, 250);
+          return;
+        }
+        for (var i = 0; finger && i < e.changedTouches.length; i++) {
+          var t = e.changedTouches[i];
+          if (t.identifier !== finger.id) continue;
+          if (type === 0) {
+            if (!finger.moved && Math.max(Math.abs(t.clientX - finger.x), Math.abs(t.clientY - finger.y)) < 8) return;
+            clearTimeout(finger.hold);
+            finger.moved = true;
+            pan.x += (t.clientX - finger.x) * Module.renderScale;
+            pan.y += (t.clientY - finger.y) * Module.renderScale;
+            finger.x = t.clientX;
+            finger.y = t.clientY;
+          } else {
+            var first = finger.first, moved = finger.moved;
+            clearTimeout(finger.hold);
+            finger = null;
+            if (!moved) { press(first); release(first); }
+          }
+        }
+      };
+    }
+    canvas.addEventListener('touchstart', panned(1), { passive: false });
+    canvas.addEventListener('touchmove', panned(0), { passive: false });
+    canvas.addEventListener('touchend', panned(2), { passive: false });
+    canvas.addEventListener('touchcancel', panned(2), { passive: false });
 
     addEventListener('keydown', function (e) {
       if (!running || editorOpen() || e.isComposing) return;

@@ -25,6 +25,7 @@ local LINES = 3
 local LINE_TIME = 8000
 local WALK_EVENT = 30
 local SCREEN_EVENT = 250
+local NOTICE = 266 -- how wide the sign of a ready Order Roll is
 local LIGHT_FPS = 30
 
 overlay = nil
@@ -143,6 +144,15 @@ local function inset(side)
 	return webInset and math.floor(webInset(side) / currentScale) or 0
 end
 
+-- for zoom.lua
+function phoneInset(side)
+	return inset(side)
+end
+
+function zoomScale()
+	return currentScale
+end
+
 local function interface()
 	return modules.game_interface
 end
@@ -230,6 +240,7 @@ function terminate()
 
 	offline()
 	bagTerminate()
+	zoomTerminate()
 	removeEvent(screenEvent)
 	disconnect(g_game, {
 		onGameStart = online,
@@ -509,6 +520,7 @@ function watchScreen()
 	local wanted = SCALE
 
 	local windowOpen = false
+	local largest = nil
 	local bossSign = false
 	local characterList = root:getChildById("charactersWindow")
 
@@ -518,14 +530,19 @@ function watchScreen()
 
 	for _, child in ipairs(root:getChildren()) do
 		if child:isVisible() and WINDOWS[child:getClassName()] and child:getId() ~= "minimapMainBig" then
+			local fit = math.min(width / (child:getWidth() + 8), height / (child:getHeight() + 8))
+
 			windowOpen = true
-			wanted = math.min(wanted, width / (child:getWidth() + 8), height / (child:getHeight() + 8))
+
+			if fit < wanted then
+				wanted, largest = fit, child
+			end
 		elseif child:getStyleName() == "BossToast" then
 			bossSign = true
 		end
 	end
 
-	wanted = math.max(0.4, math.floor(wanted * 20) / 20)
+	wanted = watchZoom(largest, math.max(0.4, math.floor(wanted * 20) / 20), SCALE)
 
 	if math.abs(wanted - currentScale) > 0.01 then
 		currentScale = wanted
@@ -570,6 +587,7 @@ function watchScreen()
 			placeWindows()
 		end
 
+		placeNotice()
 		updateTargets()
 		updateLines()
 
@@ -861,6 +879,58 @@ function placeTargets(bagRect)
 	place(overlay.targets, x, y)
 
 	targetRows = math.max(1, math.min(TARGETS, math.floor((lowest - y) / 28)))
+end
+
+-- "Order Roll ready" (game_orderdie) comes in the middle at the top, under our bars.
+-- Sideways it fits between the bars and the menu key, upright under the minimap.
+function placeNotice()
+	local notice = interface().getRootPanel():getChildById("orderRollNotice")
+
+	if not notice or not notice:isVisible() or not targetPlaces then
+		return
+	end
+
+	local width = NOTICE
+	local right = interface().getRootPanel():getWidth() - inset(2) - 8
+	local low = targetPlaces.top
+	local from, to = targetPlaces.x, right
+
+	for _, id in ipairs({ "status", "menu", "map" }) do
+		local widget = overlay[id]
+
+		if widget:isVisible() and widget:getHeight() > 0 and widget:getY() < targetPlaces.top + 60 then
+			low = math.max(low, widget:getY() + widget:getHeight() + 6)
+
+			if widget:getX() + widget:getWidth() / 2 < right / 2 then
+				from = math.max(from, widget:getX() + widget:getWidth() + 8)
+			else
+				to = math.min(to, widget:getX() - 8)
+			end
+		end
+	end
+
+	-- under the minimap the list of monsters begins to its left
+	local targetsRight = overlay.targets:getX() + overlay.targets:getWidth() + 6
+
+	if targetsRight < right / 2 then
+		width = math.max(230, math.min(width, right - targetsRight))
+	end
+
+	local x, y = right - width, low
+
+	if to - from >= width then
+		x, y = math.floor((from + to - width) / 2), targetPlaces.top
+	end
+
+	if notice:getX() ~= x or notice:getY() ~= y or notice:getWidth() ~= width then
+		place(notice, x, y, width, notice:getHeight())
+
+		local tight = width < NOTICE
+
+		notice.noticeBadge:setMarginLeft(tight and 4 or 10)
+		notice.noticeTitle:setMarginLeft(tight and 4 or 10)
+		notice.noticeOpen:setWidth(tight and 54 or 66)
+	end
 end
 
 -- These two get their old place back from the style file when their state changes,
