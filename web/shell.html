@@ -115,7 +115,7 @@
       if (Module.hideHint) Module.hideHint();
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base.pathname + 'ws/' + port + (touchMac ? '?touch' : '');
     },
-    spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + '.spr?v=@SPRITES@'; },
+    spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + (chunk < 3892 ? '.spr?v=15ca40dc' : '.spr?v=@SPRITES@'); },
     print: function (text) { console.log(text); },
     printErr: function (text) { console.warn(text); },
     onFatalError: function (text) { stop(text); },
