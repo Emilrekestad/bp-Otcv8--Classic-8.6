@@ -448,7 +448,9 @@
     editorTop = top / Module.renderScale;
     editorBottom = bottom / Module.renderScale;
     field.focus();
-    field.setSelectionRange(text.length, text.length);
+    // A box with only a number in it (price, amount): mark it, so typing replaces it.
+    if (!(flags & 7) && /^[0-9]+$/.test(text)) field.setSelectionRange(0, text.length);
+    else field.setSelectionRange(text.length, text.length);
     editor.onsubmit = function (e) {
       e.preventDefault();
       if (!(flags & 4)) return closeEditor();
