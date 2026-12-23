@@ -37,6 +37,7 @@ local usedPanels = 0
 local targetRows = TARGETS
 local windowPlaces = {}
 local targetPlaces = nil
+local menuX = nil
 local start = nil -- the widgets of the start screen
 local idle = 0
 local lines = {}
@@ -627,7 +628,7 @@ function layout()
 
 	place(overlay.map, right - mapSize, top, mapSize, mapSize)
 
-	local menuX = right - SIDE_KEY - (mapSize > 0 and mapSize + 6 or 0)
+	menuX = right - SIDE_KEY - (mapSize > 0 and mapSize + 6 or 0)
 
 	place(overlay.menu, menuX, top, SIDE_KEY, SIDE_KEY)
 
@@ -840,7 +841,15 @@ function showOpen()
 	console:setVisible(chat)
 	overlay.sheet:setVisible(open == "menu")
 	overlay.screen:setVisible(open == "screen")
-	overlay.map:setVisible(choice("phoneMap") > 1)
+	-- sideways the side panels take the place of the minimap and the menu key
+	local covered = panel and windowPlaces.panels and windowPlaces.panels[2] == 0
+
+	overlay.map:setVisible(choice("phoneMap") > 1 and not covered)
+
+	if menuX then
+		overlay.menu:setX(math.floor(covered and windowPlaces.panels[1] - SIDE_KEY - 6 or menuX))
+	end
+
 	overlay.pad:setVisible(not sheet)
 
 	for _, id in ipairs({ "slots", "attack", "chat", "stance", "bag" }) do
@@ -1818,6 +1827,8 @@ function onTalk(name, level, mode, message)
 	if mode == MessageModes.MonsterSay or mode == MessageModes.MonsterYell then
 		return
 	end
+
+	message = message:gsub("%[/?color[^%]]*%]", "") -- the console draws these colours
 
 	addLine((name ~= "" and name .. ": " or "") .. message, (mode == MessageModes.NpcFrom or mode == MessageModes.NpcFromStartBlock) and "#5ff7f7" or "#ffff60")
 end
