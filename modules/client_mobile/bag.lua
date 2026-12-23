@@ -202,10 +202,6 @@ end
 
 function placeBag(space)
 	room = space
-
-	if bag then
-		bag.view, gear.view = nil
-	end
 end
 
 local function show(widget, item)
@@ -244,8 +240,8 @@ end
 
 -- a big chest has more than fits: first the rest of what the server sent, then the
 -- next part from the server, then the start again
-local function nextPage(container, perPage)
-	if (page + 1) * perPage < container:getCapacity() then
+local function nextPage(container, perPage, used)
+	if (page + 1) * perPage < used then
 		page = page + 1
 	else
 		page = 0
@@ -262,13 +258,26 @@ end
 
 local function fillBag(container, columns, size)
 	local capacity = container and container:getCapacity() or 0
+	local item = container and container:getContainerItem()
+	local player = g_game.getLocalPlayer()
+	local back = player and player:getInventoryItem(InventorySlotBack)
+	local own = not item or container:hasParent() or back and back:getId() == item:getId()
+	local short = not own and container:getSize() <= capacity
+
+	-- of a corpse or a chest on the ground only the part that is in use
+	local used = short and math.min(capacity, container:getItemsCount() + 1) or capacity
 	local space = room.bottom - room.y - HEAD - 4 - EDGE
 
 	-- a little smaller rather than a second page
-	size = math.max(math.min(size, 34), math.min(size, math.floor(space / math.max(1, math.ceil(capacity / columns))) - GAP))
+	size = math.max(math.min(size, 34), math.min(size, math.floor(space / math.max(1, math.ceil(used / columns))) - GAP))
 
-	local rows = math.max(1, math.min(math.ceil(capacity / columns), math.floor(space / (size + GAP))))
+	local rows = math.max(1, math.min(math.ceil(used / columns), math.floor(space / (size + GAP))))
 	local perPage = columns * rows
+
+	if page * perPage >= math.max(1, used) then
+		page = 0
+	end
+
 	local list = containers()
 	local width = columns * (size + GAP) - GAP + EDGE * 2
 
@@ -292,10 +301,10 @@ local function fillBag(container, columns, size)
 		showOpen()
 	end)
 
-	if container and (capacity > perPage or container:hasPages() and container:getSize() > capacity) then
+	if container and (used > perPage or container:hasPages() and container:getSize() > capacity) then
 		right = right - step
 
-		headKey(bag, right, "next", function () nextPage(container, perPage) end)
+		headKey(bag, right, "next", function () nextPage(container, perPage, used) end)
 	end
 
 	if container and container:hasParent() then
@@ -313,14 +322,14 @@ local function fillBag(container, columns, size)
 	local x = EDGE
 
 	for _, one in ipairs(list) do
-		local id, item = one:getId(), one:getContainerItem()
+		local id, picture = one:getId(), one:getContainerItem()
 		local key = headKey(bag, x, nil, function ()
 			shownId, page = id, 0
 
 			bagChanged()
 		end)
 
-		key.picture:setItemId(item and item:getId() or 2854)
+		key.picture:setItemId(picture and picture:getId() or 2854)
 		key:setOn(one == container)
 
 		x = x + step
@@ -334,7 +343,7 @@ local function fillBag(container, columns, size)
 	bag.title:setColor(container and free == 0 and "#ff8080" or "#dfdfdf")
 
 	-- the squares are made anew only when there are others to show
-	local view = table.concat({ container and container:getId() or -1, capacity, page, perPage, size, room.x, room.y }, ":")
+	local view = table.concat({ container and container:getId() or -1, capacity, page, perPage, columns, size, room.x, room.y }, ":")
 
 	if bag.view ~= view then
 		bag.view = view
