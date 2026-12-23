@@ -820,7 +820,6 @@ function layout()
 	placeSheet(overlay.sheet, #menuEntries(), 96, 58, left, right, top, bottom)
 	placeSheet(overlay.screen, #OPTIONS + 2, 158, 38, left, right, top, bottom)
 	showOpen()
-	editChanged()
 end
 
 -- as many tiles next to each other as fit
@@ -948,6 +947,7 @@ function showOpen()
 	end
 
 	overlay:raise()
+	editChanged()
 end
 
 function toggle(what)
