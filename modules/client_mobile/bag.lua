@@ -20,18 +20,22 @@ local since = 0 -- when this character came in
 local waiting = false
 local ground = nil -- the corpse or chest the player tapped: position, id, tries
 
--- slot on the body: column, row, picture while it is empty
+-- how solid the plate of the bag is; the things in it always are
+local PLATES = { "#ffffffff", "#ffffffb0", "#ffffff55" }
+local TIER_FROM = 36 -- on a smaller square the tier would cover the thing
+
+-- slot on the body: column and row upright, column and row sideways, picture while empty
 local BODY = {
-	{ InventorySlotNeck, 0, 0, "neck" },
-	{ InventorySlotHead, 1, 0, "head" },
-	{ InventorySlotBack, 2, 0, "back" },
-	{ InventorySlotLeft, 0, 1, "left-hand" },
-	{ InventorySlotBody, 1, 1, "body" },
-	{ InventorySlotRight, 2, 1, "right-hand" },
-	{ InventorySlotFinger, 0, 2, "finger" },
-	{ InventorySlotLeg, 1, 2, "legs" },
-	{ InventorySlotAmmo, 2, 2, "ammo" },
-	{ InventorySlotFeet, 1, 3, "feet" }
+	{ InventorySlotNeck, 0, 0, 1, 0, "neck" },
+	{ InventorySlotHead, 1, 0, 0, 0, "head" },
+	{ InventorySlotBack, 2, 0, 4, 0, "back" },
+	{ InventorySlotLeft, 0, 1, 0, 1, "left-hand" },
+	{ InventorySlotBody, 1, 1, 2, 0, "body" },
+	{ InventorySlotRight, 2, 1, 1, 1, "right-hand" },
+	{ InventorySlotFinger, 0, 2, 2, 1, "finger" },
+	{ InventorySlotLeg, 1, 2, 3, 0, "legs" },
+	{ InventorySlotAmmo, 2, 2, 3, 1, "ammo" },
+	{ InventorySlotFeet, 1, 3, 4, 1, "feet" }
 }
 
 local EVENTS = {
@@ -71,7 +75,7 @@ local function shown()
 end
 
 -- the server turns a request down that comes right after another one, so ask again
-local function openBackpack(tries)
+function openBackpack(tries)
 	local player = g_game.getLocalPlayer()
 	local item = player and player:getInventoryItem(InventorySlotBack)
 
@@ -135,6 +139,11 @@ end
 
 function isBagOpen()
 	return byItself ~= nil or g_settings.getNumber("phoneBagOpen", 0) == 1
+end
+
+-- a bag that only opened to choose from it goes away again
+function hideBag()
+	byItself = nil
 end
 
 -- the key under the thumb
@@ -275,6 +284,12 @@ end
 local function show(widget, item)
 	widget:setItem(item)
 	ItemsDatabase.setTier(widget, item)
+
+	if widget:getWidth() < TIER_FROM then
+		widget.tier:setVisible(false)
+	end
+
+	widget:setImageColor(PLATES[choice("phoneBagOpacity")])
 	widget.ghost:setVisible(item == nil)
 end
 
@@ -324,6 +339,14 @@ local function nextPage(container, perPage, used)
 	bagChanged()
 end
 
+-- a panel at its own place, or where the player put it
+local function settle(panel, id, x, y)
+	x, y = placeOf(id, x, y, panel:getWidth(), panel:getHeight())
+
+	panel:setPosition({ x = x, y = y })
+	panel:setImageColor(PLATES[choice("phoneBagOpacity")])
+end
+
 local function fillBag(container, columns, size)
 	local capacity = container and container:getCapacity() or 0
 	local item = container and container:getContainerItem()
@@ -334,10 +357,14 @@ local function fillBag(container, columns, size)
 
 	-- of a corpse or a chest on the ground only the part that is in use
 	local used = short and math.min(capacity, container:getItemsCount() + 1) or capacity
-	local space = room.bottom - room.y - HEAD - 4 - EDGE
+	local space = (isMoved("bag") and room.floor - room.top or room.bottom - room.y) - HEAD - 4 - EDGE
 
-	-- a little smaller rather than a second page
-	size = math.max(math.min(size, 34), math.min(size, math.floor(space / math.max(1, math.ceil(used / columns))) - GAP))
+	-- a little smaller rather than a second page, but only if that is enough
+	local fitting = math.floor(space / math.max(1, math.ceil(used / columns))) - GAP
+
+	if fitting >= 34 or isMoved("bag") and fitting >= 24 then
+		size = math.min(size, fitting)
+	end
 
 	local rows = math.max(1, math.min(math.ceil(used / columns), math.floor(space / (size + GAP))))
 	local perPage = columns * rows
@@ -350,7 +377,7 @@ local function fillBag(container, columns, size)
 	local width = columns * (size + GAP) - GAP + EDGE * 2
 
 	put(bag, bag, 0, 0, width, HEAD + 4 + rows * (size + GAP) - GAP + EDGE)
-	bag:setPosition({ x = room.x, y = room.y })
+	settle(bag, "bag", room.x, room.y)
 
 	bag.head:destroyChildren()
 
@@ -413,7 +440,7 @@ local function fillBag(container, columns, size)
 	bag.title:setColor(container and free == 0 and "#ff8080" or "#dfdfdf")
 
 	-- the squares are made anew only when there are others to show
-	local view = table.concat({ container and container:getId() or -1, capacity, page, perPage, columns, size, room.x, room.y }, ":")
+	local view = table.concat({ container and container:getId() or -1, capacity, page, perPage, columns, size, bag:getX(), bag:getY() }, ":")
 
 	if bag.view ~= view then
 		bag.view = view
@@ -436,14 +463,17 @@ end
 
 local function fillGear(size)
 	local player = g_game.getLocalPlayer()
-	local width = 3 * (size + GAP) - GAP + EDGE * 2
-	local view = table.concat({ size, room.right, room.gearY }, ":")
+	local columns, rows = room.upright and 3 or 5, room.upright and 4 or 2
+	local width = columns * (size + GAP) - GAP + EDGE * 2
+
+	put(gear, gear, 0, 0, width, HEAD + 4 + rows * (size + GAP) - GAP + EDGE)
+	settle(gear, "gear", room.right - width, room.gearY)
+
+	local view = table.concat({ size, columns, gear:getX(), gear:getY() }, ":")
 
 	if gear.view ~= view then
 		gear.view = view
 
-		put(gear, gear, 0, 0, width, HEAD + 4 + 4 * (size + GAP) - GAP + EDGE)
-		gear:setPosition({ x = room.right - width, y = room.gearY })
 		gear.head:destroyChildren()
 		gear.things:destroyChildren()
 		put(gear.title, gear, EDGE + 4, EDGE + 8, width - HEAD - EDGE * 2, 16)
@@ -453,11 +483,11 @@ local function fillGear(size)
 		end)
 
 		for _, slot in ipairs(BODY) do
-			local widget = square(gear, { x = 65535, y = slot[1], z = 0 }, slot[2], slot[3], size)
+			local widget = square(gear, { x = 65535, y = slot[1], z = 0 }, slot[room.upright and 2 or 4], slot[room.upright and 3 or 5], size)
 
 			widget.slot = slot[1]
 
-			widget.ghost:setImageSource("/images/game/slots/" .. slot[4])
+			widget.ghost:setImageSource("/images/game/slots/" .. slot[6])
 		end
 	end
 
@@ -474,18 +504,29 @@ function showBag(possible)
 		return nil
 	end
 
-	visible = possible and isBagOpen()
+	-- both are needed to choose from, and to be moved
+	local both = isAssigning() or isEditing()
 
-	local withGear = visible and choice("phoneGear") == 2
+	visible = possible and (both or isBagOpen())
+
+	local withGear = visible and (both or choice("phoneGear") == 2)
 	local columns = COLUMNS[choice("phoneBagWide")]
 	local size = SQUARES[choice("phoneBagSize")]
 
-	-- both next to each other, and the whole body above the keys
-	while (columns + (withGear and 3 or 0)) * (size + GAP) + EDGE * 4 + 6 > room.right - room.x do
+	local gearColumns, gearRows = room.upright and 3 or 5, room.upright and 4 or 2
+
+	-- both next to each other, and the whole body above the character
+	while (columns + (withGear and gearColumns or 0)) * (size + GAP) + EDGE * 4 + 6 > room.right - room.x do
 		size = size - 1
 	end
 
-	local gearSize = math.min(size, math.floor((room.gearBottom - room.gearY - HEAD - 4 - EDGE) / 4) - GAP)
+	local gearSize = math.min(size, math.floor((room.gearBottom - room.gearY - HEAD - 4 - EDGE) / gearRows) - GAP)
+
+	-- what the player made of them, as long as it is on the screen
+	local across, down = room.edge - room.left - EDGE * 2, room.floor - room.top - HEAD - 4 - EDGE
+
+	size = math.max(24, math.min(math.floor(size * sizeOf("bag")), math.floor(across / columns) - GAP))
+	gearSize = math.max(24, math.min(math.floor(gearSize * sizeOf("gear")), math.floor(across / gearColumns) - GAP, math.floor(down / gearRows) - GAP))
 
 	bag:setVisible(visible)
 	gear:setVisible(withGear)
@@ -497,6 +538,9 @@ function showBag(possible)
 	overlay.bag.picture:setItemId(back and back:getId() or 2854)
 
 	if not visible then
+		forget("bag")
+		forget("gear")
+
 		return nil
 	end
 
@@ -506,7 +550,10 @@ function showBag(possible)
 	if withGear then
 		fillGear(gearSize)
 		gear:raise()
+	else
+		forget("gear")
 	end
 
-	return bag:getRect()
+	-- the monsters stand next to it only while it is where it was
+	return not isMoved("bag") and bag:getRect() or nil
 end

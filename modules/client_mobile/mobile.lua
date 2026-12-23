@@ -115,9 +115,10 @@ local OPTIONS = {
 	{ "phoneAttack", "Attack key", { "Normal", "Big" }, 1 },
 	{ "phoneEmpty", "Empty hotkeys", { "Hide", "One", "All" }, 2 },
 	{ "phoneOpacity", "See-through", { "Off", "Some", "Much" }, 2 },
-	{ "phoneZoom", "View", { "Near", "Normal", "Far" }, 2 },
+	{ "phoneZoom", "View", { "Near", "Normal", "Far" }, 3 },
 	{ "phoneBagSize", "Bag squares", SIZES, 2 },
 	{ "phoneBagWide", "Bag width", { "4", "5", "6" }, 2 },
+	{ "phoneBagOpacity", "Bag see-through", { "Off", "Some", "Much" }, 2 },
 	{ "phoneGear", "Equipment", { "Off", "With bag" }, 2 }
 }
 
@@ -280,6 +281,8 @@ end
 function offline()
 	removeEvent(walkEvent)
 	walkEvent = nil
+	stopEditing(false)
+	stopAssigning()
 	open = nil
 	stances = false
 	lines = {}
@@ -613,6 +616,9 @@ function layout()
 
 	left, right, top = left + side, right - side, top + 6
 
+	-- what the player moved or resized (edit.lua) comes before what is worked out here
+	setArea(left, top, right, bottom - 6, upright)
+
 	-- the map, with squares a finger can hit; the server shows at most 23x17 of them
 	local square = SQUARES[choice("phoneZoom")]
 	local rows = math.min(17, math.floor((upright and height or math.max(height, 414)) / square))
@@ -624,20 +630,38 @@ function layout()
 	mapPanel:setZoom(math.max(7, math.min(rows, math.floor(21 * height / width))))
 
 	-- top right: the minimap, and the menu next to it
-	local mapSize = MAPS[choice("phoneMap")]
+	local mapSize = math.floor(MAPS[choice("phoneMap")] * sizeOf("map"))
+	local x, y = placeOf("map", right - mapSize, top, mapSize, mapSize)
 
-	place(overlay.map, right - mapSize, top, mapSize, mapSize)
+	place(overlay.map, x, y, mapSize, mapSize)
 
-	menuX = right - SIDE_KEY - (mapSize > 0 and mapSize + 6 or 0)
+	if mapSize == 0 then
+		forget("map")
+	end
 
-	place(overlay.menu, menuX, top, SIDE_KEY, SIDE_KEY)
+	menuX = right - SIDE_KEY - (mapSize > 0 and not isMoved("map") and mapSize + 6 or 0)
+
+	-- where the bars and the bag have to stop
+	local menuLeft = isMoved("menu") and right or menuX - 6
+
+	menuX, y = placeOf("menu", menuX, top, SIDE_KEY, SIDE_KEY)
+
+	place(overlay.menu, menuX, y, SIDE_KEY, SIDE_KEY)
+
+	if isMoved("map") then
+		mapSize = 0
+	end
 
 	-- top left: level, health, mana, experience
 	local big = choice("phoneStatus") == 2
-	local bar = big and 20 or 15
+	local statusSize = sizeOf("status")
+	local bar = math.max(12, math.floor((big and 20 or 15) * statusSize))
 	local status = overlay.status
+	local statusWidth = math.min((big and 250 or 204) * statusSize, isMoved("status") and right - left or menuLeft - left)
 
-	place(status, left, top, math.min(big and 250 or 204, menuX - left - 6), bar * 2 + 6)
+	x, y = placeOf("status", left, top, statusWidth, bar * 2 + 6)
+
+	place(status, x, y, statusWidth, bar * 2 + 6)
 	status.level:setWidth(bar * 2 + 6)
 	status.health:setHeight(bar)
 	status.mana:setHeight(bar)
@@ -652,11 +676,11 @@ function layout()
 		slotRows = slotRows + 1
 	end
 
-	PAD = PADS[choice("phonePadSize")]
-	SLOT = SLOT_SIZES[choice("phoneSlotSize")]
+	PAD = math.floor(PADS[choice("phonePadSize")] * sizeOf("pad"))
+	SLOT = math.floor(SLOT_SIZES[choice("phoneSlotSize")] * sizeOf("keys"))
 	SLOT = math.min(SLOT, math.floor((bottom - 6 - top - math.max(mapSize, SIDE_KEY) - 6) / slotRows) - SLOT_GAP)
 
-	while PAD + (SLOT + SLOT_GAP) * columns + SIDE_KEY + 12 > right - left do
+	while not (isMoved("pad") or isMoved("keys")) and PAD + (SLOT + SLOT_GAP) * columns + SIDE_KEY + 12 > right - left do
 		PAD = PAD - 4
 		SLOT = SLOT - 1
 	end
@@ -665,31 +689,40 @@ function layout()
 	local floor = bottom - (upright and 22 or 6)
 	local keysX = right - columns * step + SLOT_GAP
 
-	place(overlay.slots, keysX, floor - slotRows * step + SLOT_GAP, columns * step - SLOT_GAP, slotRows * step - SLOT_GAP)
+	local keysWidth, keysHeight = columns * step - SLOT_GAP, slotRows * step - SLOT_GAP
+
+	x, y = placeOf("keys", keysX, floor - keysHeight, keysWidth, keysHeight)
+
+	place(overlay.slots, x, y, keysWidth, keysHeight)
 
 	local attack = choice("phoneAttack") == 2 and step + SLOT or SLOT
 
-	place(overlay.attack, right - attack, floor - attack, attack, attack)
+	place(overlay.attack, x + keysWidth - attack, y + keysHeight - attack, attack, attack)
 	placeSlots()
 
 	-- bottom left: the walk pad
-	local padX = left + (upright and 0 or 6)
-	local padY = floor - PAD
+	local padX, padY = placeOf("pad", left + (upright and 0 or 6), floor - PAD, PAD, PAD)
 
 	place(overlay.pad, padX, padY, PAD, PAD)
 	overlay.pad.stick:setSize({ width = math.floor(PAD * 0.39), height = math.floor(PAD * 0.39) })
 
 	-- between them, in reach of the right thumb: chat, fight mode, bag
-	local sideX = keysX - SIDE_KEY - 8
+	local sideHeight = 3 * (SIDE_KEY + SLOT_GAP) - SLOT_GAP
+	local sideX, sideY = placeOf("side", math.max(left, keysX - SIDE_KEY - 8), floor - sideHeight, SIDE_KEY, sideHeight)
 
-	for index, id in ipairs({ "chat", "stance", "bag" }) do
-		place(overlay[id], sideX, floor - index * (SIDE_KEY + SLOT_GAP) + SLOT_GAP, SIDE_KEY, SIDE_KEY)
+	for index, id in ipairs({ "bag", "stance", "chat" }) do
+		place(overlay[id], sideX, sideY + (index - 1) * (SIDE_KEY + SLOT_GAP), SIDE_KEY, SIDE_KEY)
 	end
 
 	-- the fight modes come out next to their key, upright above everything there
 	local stancesWidth = 5 * (SIDE_KEY + SLOT_GAP)
 
-	if upright then
+	if isMoved("side") then
+		-- on the side with the most room
+		local x = sideX - left > right - sideX - SIDE_KEY and sideX - stancesWidth or sideX + SIDE_KEY + SLOT_GAP
+
+		place(overlay.stances, math.max(left, math.min(x, right - stancesWidth)), overlay.stance:getY() - (upright and SIDE_KEY + SLOT_GAP or 0), stancesWidth, SIDE_KEY)
+	elseif upright then
 		place(overlay.stances, math.max(left, sideX + SIDE_KEY + SLOT_GAP - stancesWidth), math.min(overlay.bag:getY(), overlay.slots:getY(), padY) - SIDE_KEY - SLOT_GAP, stancesWidth, SIDE_KEY)
 	else
 		place(overlay.stances, sideX - stancesWidth, overlay.stance:getY(), stancesWidth, SIDE_KEY)
@@ -703,29 +736,40 @@ function layout()
 
 	-- the bag under the bars and the equipment under the minimap, both above the
 	-- character and the pad
-	local under = top + status:getHeight() + 6
-	local gearY = upright and top + math.max(mapSize, SIDE_KEY) + 6 or top
+	local under = top + (isMoved("status") and 0 or status:getHeight() + 6)
+	local gearY = upright and top + math.max(mapSize, SIDE_KEY, under - top - 6) + 6 or top
 	local lowest = upright and math.floor(height / 2) - 50 or padY - 4
 
 	placeBag({
 		x = left,
 		y = upright and gearY or under,
-		right = upright and right or menuX - 6,
+		right = upright and right or menuLeft,
 		gearY = gearY,
 		bottom = lowest,
-		gearBottom = upright and lowest or overlay.bag:getY() - 4
+		gearBottom = upright and lowest or math.floor(height / 2) - 8,
+		upright = upright,
+		top = top,
+		floor = bottom - 6,
+		left = left,
+		edge = right
 	})
 
 	-- the nearest monsters, where the bag leaves room
-	targetPlaces = { x = left, y = under, padY = padY, upright = upright, top = top, right = menuX - 6 }
+	targetPlaces = { x = left, y = under, padY = padY, upright = upright, top = top }
 
 	-- last chat lines
 	if upright then
-		place(overlay.lines, 8, math.min(padY, overlay.slots:getY()) - 60, width - 16, 54)
-	else
-		local x = padX + PAD + 8
+		x, y = placeOf("lines", 8, math.min(floor - PAD, floor - keysHeight) - 60, width - 16, 54)
 
-		place(overlay.lines, x, bottom - 58, sideX - 8 - x, 54)
+		place(overlay.lines, x, y, width - 16, 54)
+	else
+		-- between the pad and the keys, where these stand by themselves
+		local from = left + 6 + PAD + 8
+		local wide = math.max(200, keysX - SIDE_KEY - 16 - from)
+
+		x, y = placeOf("lines", from, bottom - 58, wide, 54)
+
+		place(overlay.lines, x, y, wide, 54)
 	end
 
 	-- windows that open on top
@@ -774,8 +818,9 @@ function layout()
 	end
 
 	placeSheet(overlay.sheet, #menuEntries(), 96, 58, left, right, top, bottom)
-	placeSheet(overlay.screen, #OPTIONS + 1, 158, 38, left, right, top, bottom)
+	placeSheet(overlay.screen, #OPTIONS + 2, 158, 38, left, right, top, bottom)
 	showOpen()
+	editChanged()
 end
 
 -- as many tiles next to each other as fit
@@ -808,6 +853,12 @@ function placeTargets(bagRect)
 		end
 	end
 
+	if isMoved("targets") then
+		x, y = placeOf("targets", x, y, 108, 28)
+		lowest = overlay:getHeight()
+	end
+
+	placeOf("targets", x, y, 108, 28)
 	place(overlay.targets, x, y)
 
 	targetRows = math.max(1, math.min(TARGETS, math.floor((lowest - y) / 28)))
@@ -847,7 +898,7 @@ function showOpen()
 	overlay.map:setVisible(choice("phoneMap") > 1 and not covered)
 
 	if menuX then
-		overlay.menu:setX(math.floor(covered and windowPlaces.panels[1] - SIDE_KEY - 6 or menuX))
+		overlay.menu:setX(math.floor(covered and not isMoved("menu") and windowPlaces.panels[1] - SIDE_KEY - 6 or menuX))
 	end
 
 	overlay.pad:setVisible(not sheet)
@@ -872,7 +923,8 @@ function showOpen()
 	if webSetPad then
 		local pad = overlay.pad
 
-		if pad:isVisible() then
+		-- in Edit Layout the pad is something to move, not to walk with
+		if pad:isVisible() and not isEditing() then
 			webSetPad(pad:getX() + PAD / 2, pad:getY() + PAD / 2, PAD / 2 + 12)
 		else
 			webSetPad(0, 0, 0)
@@ -1088,6 +1140,7 @@ function placeSlots()
 		end
 
 		slot.plus:setVisible(empty)
+		slot.plus:setOn(isAssigning(slot))
 
 		if empty then
 			slot.item:setImageSource("")
@@ -1391,6 +1444,14 @@ function replaceFunctions()
 				end
 			end
 
+			if isAssigning() then
+				if not autoWalkPos and useThing and useThing:isItem() then
+					assignThing(useThing)
+				end
+
+				return true
+			end
+
 			if not autoWalkPos and useThing and useThing:isContainer() then
 				if useThing:getParentContainer() then
 					g_game.open(useThing, useThing:getParentContainer())
@@ -1478,6 +1539,8 @@ function replaceFunctions()
 			addEvent(placeSlots)
 		end
 	end
+
+	replaceAssign(bars)
 
 	oldFunctions.setupButton = bars.setupButton
 
@@ -1835,7 +1898,7 @@ end
 
 function onTextMessage(mode, text)
 	if mode == MessageModes.Loot then
-		addLine(text, "#60e060")
+		addLine(text, "#ffffff")
 	end
 end
 
@@ -1970,6 +2033,8 @@ end
 function fillScreen()
 	overlay.screen.rows:destroyChildren()
 
+	row("Move and resize", "Edit", startEditing)
+
 	for _, option in ipairs(OPTIONS) do
 		local name = option[1]
 
@@ -1987,6 +2052,7 @@ function fillScreen()
 			g_settings.set(option[1], option[4])
 		end
 
+		resetPlaces()
 		keep("phoneGear", 2)
 		addEvent(function ()
 			fillScreen()

@@ -47,6 +47,10 @@ PhonePlus < UIWidget
   opacity: 0.6
   phantom: true
 
+  $on:
+    image-source: /images/game/mobile/phone_key_hot
+    opacity: 1
+
   UIWidget
     anchors.centerIn: parent
     size: 18 18
@@ -234,6 +238,116 @@ PhoneBag < PhoneIron
 
 PhoneSheet < PhoneIron
   visible: false
+
+PhoneTextKey < PhoneKey
+  size: 74 38
+  font: verdana-11px-rounded
+  color: #dfdfdf
+  text-align: center
+
+// Edit Layout (edit.lua): a frame around each part, and the keys to finish
+PhoneFrame < UIWidget
+  background-color: #ffb85c22
+  border: 1 #ffb85c
+  phantom: true
+  focusable: false
+
+  $on:
+    background-color: #ffb85c55
+    border: 2 #ffffff
+
+  UIWidget
+    id: corner
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    size: 14 14
+    background-color: #ffb85c
+    border: 1 #000000
+    phantom: true
+
+  Label
+    id: name
+    anchors.left: parent.left
+    anchors.top: parent.top
+    margin: 2 0 0 3
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #ffffff
+    background-color: #141414cc
+    phantom: true
+
+PhoneEditor < UIWidget
+  anchors.fill: parent
+  background-color: #00000055
+  focusable: false
+  phantom: false
+
+  UIWidget
+    id: frames
+    anchors.fill: parent
+    phantom: true
+    focusable: false
+
+  PhoneIron
+    id: bar
+    anchors.centerIn: parent
+    size: 252 92
+
+    Label
+      id: text
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      margin: 9 6 0 6
+      height: 28
+      text-align: center
+      font: verdana-11px-rounded
+      color: #dfdfdf
+      !text: tr("Drag to move.\nPull the corner to resize.")
+      phantom: true
+
+    PhoneTextKey
+      id: reset
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      margin: 0 0 8 8
+      !text: tr("Reset")
+
+    PhoneTextKey
+      id: cancel
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.bottom: parent.bottom
+      margin-bottom: 8
+      !text: tr("Cancel")
+
+    PhoneTextKey
+      id: ok
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin: 0 8 8 0
+      !text: tr("OK")
+
+// says what to tap while a key waits for its object (assign.lua)
+PhoneHint < PhoneIron
+  size: 252 42
+
+  Label
+    id: text
+    anchors.left: parent.left
+    anchors.right: cancel.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin: 0 4 0 12
+    height: 28
+    font: verdana-11px-rounded
+    color: #ffffff
+    text-wrap: true
+    phantom: true
+
+  PhoneHeadKey
+    id: cancel
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
 
 UIWidget
   id: phoneOverlay
