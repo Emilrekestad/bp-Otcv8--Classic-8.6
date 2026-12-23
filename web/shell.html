@@ -139,6 +139,9 @@
       lightNews: function () { var news = lightNews; lightNews = false; return news; },
       speed: function () { speed.shown = !speed.shown; showSpeed(); return speed.shown; },
       ping: function (value) { speed.ping = value; },
+      // the chat key: the keyboard for a line of text. The place of the field on the
+      // canvas comes as top * 10000 + bottom
+      type: function (place) { editText(0, 4, Math.floor(place / 10000), place % 10000); return 0; },
       runeKeys: function () { return mobile && runeKeys; },
       save: function () { saveSettings(); }
     },
@@ -430,7 +433,7 @@
   // game's field in canvas pixels. Runs inside the tap, which iOS requires.
   function editText(pointer, flags, top, bottom) {
     var text = '';
-    for (var at = pointer; Module.HEAPU8[at]; at++) text += String.fromCharCode(Module.HEAPU8[at]);
+    for (var at = pointer; at && Module.HEAPU8[at]; at++) text += String.fromCharCode(Module.HEAPU8[at]);
     edited = true;
     var field = document.createElement(flags & 1 ? 'textarea' : 'input');
     if (!(flags & 1)) field.type = flags & 2 ? 'password' : 'text';
