@@ -1,37 +1,87 @@
-PhoneButton < UIWidget
+// The phone screen: small things on top of the map, in the Forge's iron (pictures:
+// data/images/game/mobile/phone_*). Sizes and places come from layout() in mobile.lua.
+
+PhoneIron < UIWidget
+  image-source: /images/game/mobile/phone_plate
+  image-border: 12
+  image-smooth: false
+  focusable: false
+  phantom: false
+
+PhoneKey < UIWidget
   size: 44 44
-  background-color: #2d2d2dcc
-  border: 1 #000000
+  image-source: /images/game/mobile/phone_key
+  image-border: 6
+  image-smooth: false
   focusable: false
   phantom: false
 
   $on:
-    background-color: #5a4a26ee
-    border: 1 #b08a3c
+    image-source: /images/game/mobile/phone_key_hot
 
   $pressed:
-    background-color: #555555ee
+    image-color: #ffd9a8
+
+PhoneButton < PhoneKey
+  UIWidget
+    id: icon
+    anchors.centerIn: parent
+    size: 24 24
+    image-smooth: true
+    phantom: true
+
+PhoneStance < PhoneKey
+  margin-right: 5
 
   UIWidget
     id: icon
     anchors.centerIn: parent
-    size: 26 26
+    size: 30 30
+    image-smooth: false
+    phantom: true
+
+PhonePlus < UIWidget
+  anchors.fill: parent
+  image-source: /images/game/mobile/phone_key
+  image-border: 6
+  opacity: 0.6
+  phantom: true
+
+  $on:
+    image-source: /images/game/mobile/phone_key_hot
+    opacity: 1
+
+  UIWidget
+    anchors.centerIn: parent
+    size: 18 18
+    image-source: /images/game/mobile/phone_plus
     image-smooth: true
     phantom: true
 
-PhoneAttackButton < PhoneButton
-  size: 154 48
+PhonePicture < UIItem
+  virtual: true
+  phantom: true
+  focusable: false
+  draggable: false
 
-  $on:
-    background-color: #4a1e1ecc
-    border: 1 #ff4040
+PhoneHeadKey < PhoneKey
+  size: 30 30
 
-  $pressed:
-    background-color: #555555ee
+  UIWidget
+    id: icon
+    anchors.centerIn: parent
+    size: 18 18
+    image-smooth: true
+    phantom: true
+
+  PhonePicture
+    id: picture
+    anchors.fill: parent
+    margin: 3
 
 PhoneBar < UIWidget
-  size: 230 17
-  background-color: #14141499
+  height: 15
+  background-color: #141414cc
   border: 1 #000000
   phantom: true
   focusable: false
@@ -52,36 +102,56 @@ PhoneBar < UIWidget
     color: #ffffff
     phantom: true
 
-PhoneTarget < UIWidget
-  size: 112 30
-  background-color: #1e1e1ebb
+PhoneTrack < UIWidget
+  height: 5
+  background-color: #0c0c0d
   border: 1 #000000
-  margin-bottom: 3
+  phantom: true
+
+  UIWidget
+    id: health
+    anchors.left: parent.left
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    margin: 1
+    phantom: true
+
+// one line for each monster: picture, name, health
+PhoneTarget < UIWidget
+  size: 108 26
+  background-color: #141414aa
+  border: 1 #000000
   phantom: false
   focusable: false
 
   $on:
     border: 1 #ff4040
 
+  UICreature
+    id: creatureBox
+    anchors.left: parent.left
+    anchors.top: parent.top
+    margin: 1 0 0 2
+    size: 24 24
+    phantom: true
+
   Label
     id: name
-    anchors.left: parent.left
+    anchors.left: creatureBox.right
     anchors.right: parent.right
     anchors.top: parent.top
-    margin: 4 6 0 6
+    margin: 3 3 0 4
     height: 14
     font: verdana-11px-rounded
     color: #ffffff
     phantom: true
 
-  UIWidget
-    id: health
-    anchors.left: parent.left
+  PhoneTrack
+    id: track
+    anchors.left: creatureBox.right
+    anchors.right: parent.right
     anchors.bottom: parent.bottom
-    margin: 0 0 4 6
-    height: 4
-    width: 100
-    phantom: true
+    margin: 0 4 3 4
 
 PhoneChatLine < Label
   font: verdana-11px-rounded
@@ -90,21 +160,13 @@ PhoneChatLine < Label
   text-auto-resize: true
   phantom: true
 
-PhoneTile < UIWidget
-  background-color: #3a3a3aee
-  border: 1 #000000
-  focusable: false
-  phantom: false
-
-  $pressed:
-    background-color: #5a4a26ee
-
+PhoneTile < PhoneKey
   UIWidget
     id: icon
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.top: parent.top
-    margin-top: 9
-    size: 24 24
+    margin-top: 8
+    size: 22 22
     phantom: true
 
   Label
@@ -112,12 +174,180 @@ PhoneTile < UIWidget
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    margin-bottom: 7
+    margin-bottom: 6
     height: 14
     text-align: center
     font: verdana-11px-rounded
     color: #dfdfdf
     phantom: true
+
+PhoneOption < PhoneKey
+  Label
+    id: name
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 10
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #dfdfdf
+    phantom: true
+
+  Label
+    id: value
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 10
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #ffb85c
+    phantom: true
+
+// A thing in the bag or on the body. UIItem brings the tapping and dragging.
+PhoneThing < Item
+  image-source: /images/game/mobile/phone_key
+  image-border: 6
+  padding: 3
+
+  UIWidget
+    id: ghost
+    anchors.centerIn: parent
+    size: 30 30
+    opacity: 0.45
+    phantom: true
+
+PhoneBag < PhoneIron
+  visible: false
+
+  UIWidget
+    id: things
+    anchors.fill: parent
+    phantom: true
+    focusable: false
+
+  UIWidget
+    id: head
+    anchors.fill: parent
+    phantom: true
+    focusable: false
+
+  Label
+    id: title
+    font: verdana-11px-rounded
+    color: #dfdfdf
+    phantom: true
+
+PhoneSheet < PhoneIron
+  visible: false
+
+PhoneTextKey < PhoneKey
+  size: 74 38
+  font: verdana-11px-rounded
+  color: #dfdfdf
+  text-align: center
+
+// Edit Layout (edit.lua): a frame around each part, and the keys to finish
+PhoneFrame < UIWidget
+  background-color: #ffb85c22
+  border: 1 #ffb85c
+  phantom: true
+  focusable: false
+
+  $on:
+    background-color: #ffb85c55
+    border: 2 #ffffff
+
+  UIWidget
+    id: corner
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    size: 14 14
+    background-color: #ffb85c
+    border: 1 #000000
+    phantom: true
+
+  Label
+    id: name
+    anchors.left: parent.left
+    anchors.top: parent.top
+    margin: 2 0 0 3
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #ffffff
+    background-color: #141414cc
+    phantom: true
+
+PhoneEditor < UIWidget
+  anchors.fill: parent
+  background-color: #00000055
+  focusable: false
+  phantom: false
+
+  UIWidget
+    id: frames
+    anchors.fill: parent
+    phantom: true
+    focusable: false
+
+  PhoneIron
+    id: bar
+    anchors.centerIn: parent
+    size: 252 92
+
+    Label
+      id: text
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      margin: 9 6 0 6
+      height: 28
+      text-align: center
+      font: verdana-11px-rounded
+      color: #dfdfdf
+      !text: tr("Drag to move.\nPull the corner to resize.")
+      phantom: true
+
+    PhoneTextKey
+      id: reset
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      margin: 0 0 8 8
+      !text: tr("Reset")
+
+    PhoneTextKey
+      id: cancel
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.bottom: parent.bottom
+      margin-bottom: 8
+      !text: tr("Cancel")
+
+    PhoneTextKey
+      id: ok
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin: 0 8 8 0
+      !text: tr("OK")
+
+// says what to tap while a key waits for its object (assign.lua)
+PhoneHint < PhoneIron
+  size: 252 42
+
+  Label
+    id: text
+    anchors.left: parent.left
+    anchors.right: cancel.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin: 0 4 0 12
+    height: 28
+    font: verdana-11px-rounded
+    color: #ffffff
+    text-wrap: true
+    phantom: true
+
+  PhoneHeadKey
+    id: cancel
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
 
 UIWidget
   id: phoneOverlay
@@ -130,31 +360,48 @@ UIWidget
     id: status
     phantom: true
     focusable: false
-    size: 230 44
+    size: 204 36
+
+    Label
+      id: level
+      anchors.left: parent.left
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      width: 36
+      background-color: #141414cc
+      border: 1 #000000
+      text-align: center
+      font: verdana-11px-rounded
+      color: #ffd890
+      phantom: true
 
     PhoneBar
       id: health
-      anchors.left: parent.left
+      anchors.left: level.right
+      anchors.right: parent.right
       anchors.top: parent.top
+      margin-left: 2
 
     PhoneBar
       id: mana
-      anchors.left: parent.left
+      anchors.left: level.right
+      anchors.right: parent.right
       anchors.top: health.bottom
-      margin-top: 2
+      margin: 1 0 0 2
 
     PhoneBar
       id: experience
-      anchors.left: parent.left
+      anchors.left: level.right
+      anchors.right: parent.right
       anchors.top: mana.bottom
-      margin-top: 2
-      height: 5
+      margin: 1 0 0 2
+      height: 4
 
   UIWidget
     id: targets
     phantom: true
     focusable: false
-    width: 112
+    width: 108
     layout:
       type: verticalBox
       fit-children: true
@@ -175,24 +422,65 @@ UIWidget
       image-smooth: true
       phantom: true
 
-  PhoneAttackButton
+  // shows the monster under attack, or the one a tap would attack
+  PhoneKey
     id: attack
 
+    UICreature
+      id: creature
+      anchors.fill: parent
+      margin: 3 3 9 3
+      phantom: true
+
+    PhoneTrack
+      id: track
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin: 0 6 5 6
+
+    UIWidget
+      id: icon
+      anchors.right: parent.right
+      anchors.top: parent.top
+      size: 30 30
+      image-source: /images/game/mobile/phone_attack
+      image-smooth: true
+      phantom: true
+
+      $on:
+        size: 14 14
+
+  PhoneButton
+    id: chat
+  PhoneButton
+    id: menu
+
+  PhoneKey
+    id: stance
+
+    UIWidget
+      id: icon
+      anchors.centerIn: parent
+      size: 30 30
+      image-smooth: false
+      phantom: true
+
   UIWidget
-    id: buttons
+    id: stances
     phantom: true
     focusable: false
-    size: 142 44
+    visible: false
     layout:
       type: horizontalBox
-      spacing: 5
 
-    PhoneButton
-      id: chat
-    PhoneButton
-      id: bag
-    PhoneButton
-      id: menu
+  PhoneKey
+    id: bag
+
+    PhonePicture
+      id: picture
+      anchors.fill: parent
+      margin: 5
 
   UIMinimap
     id: map
@@ -214,21 +502,30 @@ UIWidget
     focusable: false
     height: 60
 
-  UIWidget
+  PhoneSheet
     id: sheet
-    phantom: false
-    focusable: false
-    visible: false
-    background-color: #242424f2
-    border: 1 #000000
 
     UIWidget
       id: tiles
       anchors.fill: parent
-      margin: 8
+      margin: 10
       phantom: true
       layout:
         type: grid
         cell-size: 96 58
+        cell-spacing: 6
+        flow: true
+
+  PhoneSheet
+    id: screen
+
+    UIWidget
+      id: rows
+      anchors.fill: parent
+      margin: 10
+      phantom: true
+      layout:
+        type: grid
+        cell-size: 176 38
         cell-spacing: 6
         flow: true
