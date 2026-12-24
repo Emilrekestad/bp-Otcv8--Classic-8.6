@@ -515,8 +515,9 @@ function watchScreen()
 	end
 
 	local root = g_ui.getRootWidget()
-	local width = root:getWidth() * currentScale
-	local height = root:getHeight() * currentScale
+	-- not root size * scale: just after a change of scale the root still has its old size
+	local width = g_window.getWidth()
+	local height = g_window.getHeight()
 	local wanted = SCALE
 
 	local windowOpen = false
