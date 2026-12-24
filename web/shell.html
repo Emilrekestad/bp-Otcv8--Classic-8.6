@@ -115,7 +115,11 @@
       if (Module.hideHint) Module.hideHint();
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + base.pathname + 'ws/' + port + (touchMac ? '?touch' : '');
     },
-    spriteChunkUrl: function (chunk) { return base.href + 'sprites/' + chunk + (chunk < 3892 ? '.spr?v=15ca40dc' : '.spr?v=@SPRITES@'); },
+    // files with changed pictures have an address of their own, so players keep the others
+    spriteChunkUrl: function (chunk) {
+      var version = chunk < 3892 ? '15ca40dc' : [4069, 4320, 4612, 4849, 5061, 5289, 5614].indexOf(chunk) >= 0 ? '88b4f923' : '@SPRITES@';
+      return base.href + 'sprites/' + chunk + '.spr?v=' + version;
+    },
     print: function (text) { console.log(text); },
     printErr: function (text) { console.warn(text); },
     onFatalError: function (text) { stop(text); },
