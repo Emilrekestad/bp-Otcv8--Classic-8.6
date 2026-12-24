@@ -171,6 +171,9 @@ local function focusChat()
 end
 
 function init()
+	-- without a seed the random numbers are the same at every start (Randomise in the outfit window)
+	math.randomseed(os.time())
+
 	if not g_app.isMobile() then
 		connect(g_game, { onGameStart = focusChat })
 
