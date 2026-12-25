@@ -31,6 +31,20 @@
   #hint button { background: none; border: 0; color: #dfdfdf; font-size: 20px; padding: 4px 8px; }
   #speed { position: fixed; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; width: max-content; padding: 5px 9px; background: rgba(0, 0, 0, .75); color: #dfdfdf; font: 11px/15px ui-monospace, Menlo, Consolas, monospace; white-space: pre; pointer-events: none; z-index: 2; }
   @media (orientation: portrait) { #speed { top: calc(100px + env(safe-area-inset-top)); bottom: auto; } }
+  /* the login on a phone: a real form, so the phone can fill in the password */
+  #login { position: fixed; display: none; box-sizing: border-box; width: min(320px, calc(100vw - 24px)); padding: 16px; border: 1px solid rgba(214, 186, 112, .55); border-radius: 12px; background: rgba(36, 66, 42, .94); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); transform: translate(-50%, -50%); color: #f6f1e2; font: 15px/20px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; z-index: 1; }
+  #login.shown { display: block; }
+  #login input { display: block; box-sizing: border-box; width: 100%; height: 44px; margin: 0 0 8px; padding: 0 12px; border: 1px solid #0d1c12; border-radius: 8px; background: #f6f1e2; color: #1d2f1b; font: 16px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: text; user-select: text; }
+  #login input::placeholder { color: #5d6b58; }
+  #login button { width: 100%; height: 46px; border: 1px solid #8a6a24; border-radius: 8px; background: linear-gradient(#f0cf78, #cf9f3c); color: #2a1f08; font: 600 17px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; touch-action: manipulation; }
+  #login button:disabled { opacity: .6; }
+  #login button.plain { height: 44px; border: 0; background: none; color: #f0d1a4; font-weight: 400; font-size: 15px; text-decoration: underline; }
+  #login a { display: inline-block; padding: 12px 8px; color: #f0d1a4; }
+  #login :focus-visible { outline: 2px solid #f6f1e2; outline-offset: 1px; }
+  #loginError { margin: 0 0 8px; color: #ffc9b8; }
+  #loginError:empty { display: none; }
+  #loginLinks { display: flex; justify-content: center; gap: 8px; margin: 2px 0 -10px; }
+  #login [hidden] { display: none; }
   #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 </style>
 </head>
@@ -41,6 +55,16 @@
   <div id="panel"><div id="message">Getting the world ready…</div><div id="track"><div id="bar"></div></div></div>
 </div>
 <form id="editor" autocomplete="off"></form>
+<form id="login" method="post" action="/play-login" aria-label="Log in">
+  <div id="loginError" role="alert"></div>
+  <div id="loginFields">
+    <input name="account" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next" placeholder="Email or account" aria-label="Email or account">
+    <input name="password" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Password" aria-label="Password">
+  </div>
+  <button id="loginGo">Log in</button>
+  <button id="loginOut" class="plain" type="button">Use another account</button>
+  <div id="loginLinks"><a href="/account/create">New account</a><a href="/account/lost">Forgot password</a></div>
+</form>
 <div id="hint"><span>Full screen: tap Share, then <b>Add to Home Screen</b>, and open the game from there.</span><button type="button" aria-label="Close">&times;</button></div>
 <div id="speed"></div>
 <div id="safe"></div>
@@ -151,6 +175,14 @@
       panX: function () { var d = Math.round(pan.x); pan.x -= d; return d; },
       panY: function () { var d = Math.round(pan.y); pan.y -= d; return d; },
       runeKeys: function () { return mobile && runeKeys; },
+      // one login for the website and the game, see "the login" below
+      loginGo: function () { return takeGo(); },
+      loginNews: function () { var news = login.news; login.news = false; return news; },
+      loginAsked: function () { return login.asked; },
+      loginAccount: function (at) { return login.account.charCodeAt(at) || 0; },
+      loginTicket: function (at) { return login.ticket.charCodeAt(at) || 0; },
+      // the middle of the free place on the canvas, x * 10000 + y; -1 hides the form
+      loginForm: function (place) { showLogin(place); return 0; },
       save: function () { saveSettings(); }
     },
     onSpeed: watchSpeed,
@@ -224,6 +256,123 @@
   // ---- settings: kept in this browser (IndexedDB) ----
   function saveSettings() {
     if (Module.FS) Module.FS.syncfs(false, function () {});
+  }
+
+  // ---- the login ----
+  // Somebody who is logged in on the website goes straight to their characters. The
+  // website gives a ticket that the game server takes in place of the password
+  // (www/system/pages/play-login.php). It is only kept in this page, never saved.
+  // On a phone the form above logs in on the website too, so the next start needs
+  // no login. A game on the home screen of an iPhone has a login of its own, apart
+  // from Safari's: it asks once and is then remembered in the same way.
+  var login = { asked: false, account: '', ticket: '', time: 0, go: false, news: false, place: -1 };
+  var loginForm = document.getElementById('login');
+  var RENEW = 6 * 3600 * 1000; // a ticket lasts 24 hours
+
+  function askLogin(body) {
+    var stop = window.AbortController && new AbortController();
+    var timer = setTimeout(function () { if (stop) stop.abort(); }, 10000);
+    return fetch('/play-login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-BackpackOT-Play': '1' },
+      body: JSON.stringify(body),
+      signal: stop ? stop.signal : undefined
+    }).then(function (response) { return response.json(); }).finally(function () { clearTimeout(timer); });
+  }
+  function takeLogin(answer) {
+    login.account = answer.signedIn ? answer.account : '';
+    login.ticket = answer.signedIn ? answer.ticket : '';
+    login.time = Date.now();
+  }
+  // the game starts the login with the ticket: once, and not before all files are here
+  function takeGo() {
+    if (!login.go || Module.allFiles) return false;
+    login.go = false;
+    setTimeout(function () { drawLogin(''); }, 3000); // the form is hidden by now
+    return true;
+  }
+  function openCharacters() {
+    login.go = true;
+    drawLogin('');
+  }
+  function drawLogin(error) {
+    var known = !!login.ticket;
+    document.getElementById('loginError').textContent = error || '';
+    document.getElementById('loginFields').hidden = known;
+    document.getElementById('loginLinks').hidden = known;
+    document.getElementById('loginOut').hidden = !known;
+    document.getElementById('loginGo').textContent = login.go ? 'Opening your characters…' : known ? 'My characters' : 'Log in';
+    busyLogin(login.go);
+    placeLogin();
+  }
+  function busyLogin(busy) {
+    document.getElementById('loginGo').disabled = document.getElementById('loginOut').disabled = busy;
+  }
+  function showLogin(place) {
+    if (place === login.place) return;
+    login.place = place;
+    if (place >= 0 && !loginForm.classList.contains('shown')) drawLogin('');
+    placeLogin();
+  }
+  // in the place the game keeps for it, but always above the phone's keyboard
+  function placeLogin() {
+    var shown = login.asked && login.place >= 0;
+    if (!shown && loginForm.contains(document.activeElement)) document.activeElement.blur();
+    loginForm.classList.toggle('shown', shown);
+    if (!shown) return;
+    var view = window.visualViewport, half = loginForm.offsetHeight / 2;
+    var top = view ? view.offsetTop : 0, seen = view ? view.height : innerHeight;
+    // an error message makes the form grow upwards, the game's buttons are below it
+    var middle = login.place % 10000 / Module.renderScale + 113 - half;
+    loginForm.style.left = Math.floor(login.place / 10000) / Module.renderScale + 'px';
+    loginForm.style.top = Math.max(top + half + 4, Math.min(middle, top + seen - half - 8)) + 'px';
+  }
+  loginForm.onsubmit = function (e) {
+    e.preventDefault();
+    if (login.ticket && Date.now() - login.time < RENEW) return openCharacters();
+    var fields = loginForm.elements;
+    busyLogin(true);
+    askLogin(login.ticket ? { do: 'start' } : { do: 'login', account: fields.account.value, password: fields.password.value }).then(function (answer) {
+      takeLogin(answer);
+      busyLogin(false);
+      if (!answer.signedIn) return drawLogin(answer.error);
+      fields.password.value = '';
+      openCharacters();
+      if (loginForm.contains(document.activeElement)) document.activeElement.blur();
+    }).catch(function () {
+      drawLogin('No answer from backpackot.com. Try again.');
+    });
+  };
+  document.getElementById('loginOut').onclick = function () {
+    busyLogin(true);
+    askLogin({ do: 'logout' }).then(function (answer) {
+      takeLogin(answer);
+      drawLogin('');
+    }).catch(function () {
+      drawLogin('No answer from backpackot.com. Try again.');
+    });
+  };
+  askLogin({ do: 'start' }).then(function (answer) {
+    takeLogin(answer);
+    login.go = !!login.ticket;
+  }).catch(function () {}).then(function () {
+    login.asked = true;
+    drawLogin('');
+  });
+  // The game uses the ticket again for another character or after a lost connection.
+  setInterval(function () {
+    if (!login.ticket || document.hidden || Date.now() - login.time < RENEW) return;
+    askLogin({ do: 'start' }).then(function (answer) {
+      // logged out on the website, or another account there: this game goes on as it is
+      if (!answer.signedIn || answer.account !== login.account) return;
+      takeLogin(answer);
+      login.news = true;
+    }).catch(function () {});
+  }, 60000);
+  if (window.visualViewport) {
+    visualViewport.addEventListener('resize', placeLogin);
+    visualViewport.addEventListener('scroll', placeLogin);
   }
 
   // ---- the second package: what only the game itself needs ----
@@ -444,7 +593,7 @@
     canvas.addEventListener('touchcancel', panned(2), { passive: false });
 
     addEventListener('keydown', function (e) {
-      if (!running || editorOpen() || e.isComposing) return;
+      if (!running || editorOpen() || loginForm.contains(e.target) || e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') return; // the paste event below
       if (!e.repeat) withText(e.code, function (p) { Module._web_key(1, p, modifiers(e)); });
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) sendText(e.key);
@@ -453,11 +602,11 @@
       e.preventDefault();
     });
     addEventListener('keyup', function (e) {
-      if (!running || editorOpen()) return;
+      if (!running || editorOpen() || loginForm.contains(e.target)) return;
       withText(e.code, function (p) { Module._web_key(0, p, modifiers(e)); });
     });
     addEventListener('paste', function (e) {
-      if (!running || editorOpen()) return;
+      if (!running || editorOpen() || loginForm.contains(e.target)) return;
       withText(e.clipboardData.getData('text'), function (p) { Module._web_clipboard(p); });
       ['KeyV'].forEach(function (code) {
         withText(code, function (p) { Module._web_key(1, p, 1); });

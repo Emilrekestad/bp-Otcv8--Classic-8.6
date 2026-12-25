@@ -170,12 +170,98 @@ local function focusChat()
 	end, 700)
 end
 
+-- ------------------------------------------------------------------ the login
+
+-- Somebody who is logged in on backpackot.com goes straight to their characters: the
+-- page (web/shell.html) has a ticket from the website that the server takes in place of
+-- the password. It must not end up in the settings, where the login window keeps the
+-- player's own account and password.
+local LOGIN_EVENT = 250
+local loginEvent = nil
+local endTicketLogin = nil -- puts the login window back as it was
+
+local function pageText(name)
+	local letters = {}
+
+	for at = 0, 63 do
+		local letter = webCall(name, at)
+
+		if letter == 0 then
+			break
+		end
+
+		letters[#letters + 1] = string.char(letter)
+	end
+
+	return table.concat(letters)
+end
+
+local function ticketLogin()
+	local window = g_ui.getRootWidget():getChildById("enterGame")
+	local remember = window and window:getChildById("rememberPasswordBox")
+
+	if not remember or g_game.isOnline() or g_game.isLogging() then
+		return
+	end
+
+	if endTicketLogin then
+		endTicketLogin()
+	end
+
+	local clear = EnterGame.clearAccountFields
+	local checked, account, password = remember:isChecked(), g_settings.get("account"), g_settings.get("password")
+
+	local function putBack()
+		for name, value in pairs({ account = account, password = password }) do
+			g_settings.remove(name)
+
+			if #value > 0 then
+				g_settings.set(name, value)
+			end
+		end
+
+		g_settings.save()
+	end
+
+	function endTicketLogin()
+		EnterGame.clearAccountFields = clear
+		endTicketLogin = nil
+
+		remember:setChecked(checked)
+		putBack()
+	end
+
+	-- With the box off, the login window forgets the account when the list opens or
+	-- the login fails. That is the moment to put everything back.
+	remember:setChecked(false)
+
+	EnterGame.clearAccountFields = endTicketLogin
+
+	EnterGame.doLogin(pageText("loginAccount"), pageText("loginTicket"))
+	putBack()
+end
+
+function watchLogin()
+	if webCall("loginGo", 0) == 1 then
+		ticketLogin()
+	end
+
+	-- the page got a new ticket for a game that has been open for hours
+	if webCall("loginNews", 0) == 1 and G.account == pageText("loginAccount") then
+		G.password = pageText("loginTicket")
+	end
+end
+
 function init()
 	-- without a seed the random numbers are the same at every start (Randomise in the outfit window)
 	math.randomseed(os.time())
 
 	if not g_app.isMobile() then
 		connect(g_game, { onGameStart = focusChat })
+
+		if webCall then
+			loginEvent = cycleEvent(watchLogin, LOGIN_EVENT)
+		end
 
 		return
 	end
@@ -238,6 +324,9 @@ end
 
 function terminate()
 	if not g_app.isMobile() then
+		disconnect(g_game, { onGameStart = focusChat })
+		removeEvent(loginEvent)
+
 		return
 	end
 
@@ -408,6 +497,14 @@ function startScreen()
 
 	start = { login = login, background = background, bar = bar }
 
+	-- in the browser the page has the login (web/shell.html), in the same place
+	if webCall then
+		login:hide()
+
+		function EnterGame.show()
+		end
+	end
+
 	placeStart()
 end
 
@@ -565,6 +662,13 @@ function watchScreen()
 			start.background:show()
 			EnterGame.show()
 		end
+	end
+
+	if webCall then
+		local x = width > height and width * 0.75 or width / 2
+
+		webCall("loginForm", start and idle > 1 and not g_game.isOnline() and math.floor(x) * 10000 + math.floor(height / 2) or -1)
+		watchLogin()
 	end
 
 	if g_game.isOnline() then
