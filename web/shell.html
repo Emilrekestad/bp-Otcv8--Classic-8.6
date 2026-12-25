@@ -141,7 +141,10 @@
     },
     // files with changed pictures have an address of their own, so players keep the others
     spriteChunkUrl: function (chunk) {
-      var version = chunk < 3892 ? '15ca40dc' : [4069, 4320, 4612, 4849, 5061, 5289, 5614].indexOf(chunk) >= 0 ? '88b4f923' : '@SPRITES@';
+      var in1377 = [[3974, 3976], [4078, 4079], [4197, 4199], [4339, 4340], [4365, 4384], [4453, 4455], [4760, 4762], [4957, 4959], [5173, 5174], [5289, 5600]];
+      var version = chunk < 3892 ? '15ca40dc'
+        : in1377.some(function (files) { return chunk >= files[0] && chunk <= files[1]; }) ? '568c6502'
+        : [4069, 4320, 4612, 4849, 5061, 5614].indexOf(chunk) >= 0 ? '88b4f923' : '@SPRITES@';
       return base.href + 'sprites/' + chunk + '.spr?v=' + version;
     },
     print: function (text) { console.log(text); },
