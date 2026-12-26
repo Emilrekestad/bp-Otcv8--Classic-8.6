@@ -1599,7 +1599,9 @@ function replaceFunctions()
 				return true
 			end
 
-			if autoWalkPos and creature and creature ~= player and creature:getPosition().z == autoWalkPos.z then
+			local at = creature and creature:getPosition()
+
+			if autoWalkPos and at and creature ~= player and at.z == autoWalkPos.z then
 				if creature:isMonster() then
 					g_game.attack(creature)
 				elseif creature:isNpc() then
@@ -1839,6 +1841,10 @@ function greet(npc)
 	local player = g_game.getLocalPlayer()
 	local from, to = player:getPosition(), npc:getPosition()
 
+	if not from or not to then
+		return
+	end
+
 	if math.max(math.abs(from.x - to.x), math.abs(from.y - to.y)) > 3 then
 		player:autoWalk({ x = to.x + (from.x > to.x and 1 or from.x < to.x and -1 or 0), y = to.y + (from.y > to.y and 1 or from.y < to.y and -1 or 0), z = to.z })
 
@@ -1887,9 +1893,10 @@ local function nearestMonsters()
 	for _, creature in ipairs(g_map.getSpectators(position, false)) do
 		if creature:isMonster() and creature:getHealthPercent() > 0 and creature:canBeSeen() then
 			local at = creature:getPosition()
-			local distance = math.max(math.abs(at.x - position.x), math.abs(at.y - position.y))
+			-- one that just left the map can still be in the list, without a position
+			local distance = at and math.max(math.abs(at.x - position.x), math.abs(at.y - position.y))
 
-			if distance <= 9 then
+			if distance and distance <= 9 then
 				table.insert(found, { creature = creature, distance = distance, id = creature:getId() })
 			end
 		end
