@@ -258,7 +258,7 @@ function init()
 	math.randomseed(os.time())
 
 	if not g_app.isMobile() then
-		connect(g_game, { onGameStart = focusChat, onOpenNpcTrade = widerTrade })
+		connect(g_game, { onGameStart = focusChat })
 
 		if webCall then
 			loginEvent = cycleEvent(watchLogin, LOGIN_EVENT)
@@ -328,7 +328,7 @@ end
 
 function terminate()
 	if not g_app.isMobile() then
-		disconnect(g_game, { onGameStart = focusChat, onOpenNpcTrade = widerTrade })
+		disconnect(g_game, { onGameStart = focusChat })
 		removeEvent(loginEvent)
 
 		return
@@ -441,7 +441,9 @@ function startScreen()
 		return
 	end
 
-	local label1, account, label2, password, panel, remember, line, cancel, ok = unpack(login:getChildren())
+	local children = login:getChildren()
+	local label1, account, label2, password, panel, remember, line = unpack(children)
+	local ok = children[#children]
 
 	login:setSize({ width = 300, height = 226 })
 	label1:setMarginTop(11)
@@ -462,7 +464,12 @@ function startScreen()
 	panel:setMarginTop(8)
 	remember:setMarginTop(9)
 	line:setMarginTop(14)
-	cancel:hide()
+
+	-- Cancel, and the links to the website that stand before it
+	for index = 8, #children - 1 do
+		children[index]:hide()
+	end
+
 	ok:breakAnchors()
 	ok:addAnchor(AnchorLeft, "parent", AnchorLeft)
 	ok:addAnchor(AnchorRight, "parent", AnchorRight)
@@ -1218,46 +1225,6 @@ local function tradeWindows()
 	local player = modules.game_playertrade and modules.game_playertrade.tradeWindow
 
 	return npc and npc:isExplicitlyVisible(), player and not player:isDestroyed() and player:isExplicitlyVisible()
-end
-
--- On a computer: a browser window is often lower than the client's. Below the minimap
--- and the equipment there is then no room for the goods, so NPC Trade opens in the
--- side panel that has the most.
-local TRADE_ROOM = 340
-
-function widerTrade()
-	local trade = modules.game_npctrade and modules.game_npctrade.npcWindow
-	local panels = interface().getRootPanel():getChildById("gameRightPanels")
-
-	if not trade or not panels or trade:isExplicitlyVisible() then
-		return
-	end
-
-	local function room(panel)
-		local left = panel:getHeight()
-
-		for _, window in ipairs(panel:getChildren()) do
-			left = left - (window ~= trade and window:isExplicitlyVisible() and window:getHeight() or 0)
-		end
-
-		return left
-	end
-
-	local best = trade:getParent()
-
-	if best:getParent() ~= panels or room(best) >= TRADE_ROOM then
-		return
-	end
-
-	for _, panel in ipairs(panels:getChildren()) do
-		if panel:isVisible() and room(panel) > room(best) then
-			best = panel
-		end
-	end
-
-	if best ~= trade:getParent() then
-		trade:setParent(best)
-	end
 end
 
 function openTrade()
