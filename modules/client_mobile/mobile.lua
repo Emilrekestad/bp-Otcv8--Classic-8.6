@@ -31,6 +31,7 @@ local LIGHT_FPS = 30
 overlay = nil
 local walkEvent, screenEvent = nil
 local walkTicks = 0
+local trading = nil -- when a trade began, see openTrade
 local open = nil -- "chat", "menu", "screen", "panel" (the side panels of a computer) or nil
 local stances = false -- the row of fight modes next to its key
 local currentScale = 1
@@ -257,7 +258,7 @@ function init()
 	math.randomseed(os.time())
 
 	if not g_app.isMobile() then
-		connect(g_game, { onGameStart = focusChat })
+		connect(g_game, { onGameStart = focusChat, onOpenNpcTrade = widerTrade })
 
 		if webCall then
 			loginEvent = cycleEvent(watchLogin, LOGIN_EVENT)
@@ -296,6 +297,9 @@ function init()
 		onGameEnd = offline,
 		onTalk = onTalk,
 		onTextMessage = onTextMessage,
+		onOpenNpcTrade = openTrade,
+		onOwnTrade = openTrade,
+		onCounterTrade = openTrade,
 		onAttackingCreatureChange = updateTargets,
 		onFightModeChange = updateStances,
 		onChaseModeChange = updateStances,
@@ -324,7 +328,7 @@ end
 
 function terminate()
 	if not g_app.isMobile() then
-		disconnect(g_game, { onGameStart = focusChat })
+		disconnect(g_game, { onGameStart = focusChat, onOpenNpcTrade = widerTrade })
 		removeEvent(loginEvent)
 
 		return
@@ -339,6 +343,9 @@ function terminate()
 		onGameEnd = offline,
 		onTalk = onTalk,
 		onTextMessage = onTextMessage,
+		onOpenNpcTrade = openTrade,
+		onOwnTrade = openTrade,
+		onCounterTrade = openTrade,
 		onAttackingCreatureChange = updateTargets,
 		onFightModeChange = updateStances,
 		onChaseModeChange = updateStances,
@@ -387,6 +394,8 @@ function offline()
 	stopEditing(false)
 	stopAssigning()
 	open = nil
+	trading = nil
+	fillPanel()
 	stances = false
 	lines = {}
 
@@ -690,6 +699,8 @@ function watchScreen()
 
 			layout()
 		end
+
+		watchTrade()
 
 		if open then
 			placeWindows()
@@ -1170,6 +1181,117 @@ function closeChat()
 	if overlay.chat.opened then
 		overlay.chat.opened = nil
 	elseif open == "chat" then
+		close()
+	end
+end
+
+-- ------------------------------------------------------------------ trade
+
+-- The trade windows live in the side panels of a computer, which are hidden here: a
+-- trade brings the panels out, and they go away again when it is over. The equipment
+-- and everything else in the panel makes room, or the list of goods has none.
+local aside = {}
+
+local function clearPanel()
+	local panel = interface().getRightPanel()
+
+	for _, window in ipairs(panel:getChildren()) do
+		if window:isExplicitlyVisible() and window ~= modules.game_npctrade.npcWindow and window ~= modules.game_playertrade.tradeWindow then
+			window:hide()
+			table.insert(aside, window)
+		end
+	end
+end
+
+function fillPanel()
+	for _, window in ipairs(aside) do
+		if not window:isDestroyed() then
+			window:show()
+		end
+	end
+
+	aside = {}
+end
+
+local function tradeWindows()
+	local npc = modules.game_npctrade and modules.game_npctrade.npcWindow
+	local player = modules.game_playertrade and modules.game_playertrade.tradeWindow
+
+	return npc and npc:isExplicitlyVisible(), player and not player:isDestroyed() and player:isExplicitlyVisible()
+end
+
+-- On a computer: a browser window is often lower than the client's. Below the minimap
+-- and the equipment there is then no room for the goods, so NPC Trade opens in the
+-- side panel that has the most.
+local TRADE_ROOM = 340
+
+function widerTrade()
+	local trade = modules.game_npctrade and modules.game_npctrade.npcWindow
+	local panels = interface().getRootPanel():getChildById("gameRightPanels")
+
+	if not trade or not panels or trade:isExplicitlyVisible() then
+		return
+	end
+
+	local function room(panel)
+		local left = panel:getHeight()
+
+		for _, window in ipairs(panel:getChildren()) do
+			left = left - (window ~= trade and window:isExplicitlyVisible() and window:getHeight() or 0)
+		end
+
+		return left
+	end
+
+	local best = trade:getParent()
+
+	if best:getParent() ~= panels or room(best) >= TRADE_ROOM then
+		return
+	end
+
+	for _, panel in ipairs(panels:getChildren()) do
+		if panel:isVisible() and room(panel) > room(best) then
+			best = panel
+		end
+	end
+
+	if best ~= trade:getParent() then
+		trade:setParent(best)
+	end
+end
+
+function openTrade()
+	if open == "chat" then
+		close()
+	end
+
+	open = "panel"
+	trading = g_clock.millis()
+
+	showOpen()
+	clearPanel()
+end
+
+function watchTrade()
+	local npc, player = tradeWindows()
+
+	-- the window itself comes a moment after the server's word
+	if not trading or g_clock.millis() - trading < 500 then
+		return
+	elseif open ~= "panel" then
+		-- closed with the menu key. A trade with another player goes on: the bag is
+		-- needed to answer an offer.
+		trading = nil
+
+		fillPanel()
+
+		if npc then
+			modules.game_npctrade.closeNpcTrade()
+		end
+	elseif not npc and not player then
+		trading = nil
+
+		fillPanel()
 		close()
 	end
 end
