@@ -2236,6 +2236,7 @@ local MENU = {
 	{ "Store", "game_store", "toggle", "/images/store/icon-tibiastore", whole = true },
 	{ "Item Bazaar", "game_bazaar", "toggle", "/images/store/icon-itembazaar", whole = true },
 	{ "Char Bazaar", "game_characterbazaar", "toggle", "/images/store/icon-characterbazaar", whole = true },
+	{ "Report a Bug", "game_bugreport", "toggle", "/modules/game_sidebuttons/buttons/bug" },
 	{ "Light Mode", "client_mobile", "toggleLight", "/images/topbuttons/particles", state = function () return light and "On" end },
 	{ "Speed", "client_mobile", "toggleSpeed", "/images/topbuttons/analyzers" },
 	{ "Options", "client_options", "toggle", "/images/topbuttons/options" },

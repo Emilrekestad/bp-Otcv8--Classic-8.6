@@ -189,13 +189,25 @@
       loginTicket: function (at) { return login.ticket.charCodeAt(at) || 0; },
       // the middle of the free place on the canvas, x * 10000 + y; -1 hides the form
       loginForm: function (place) { showLogin(place); return 0; },
+      // a picture of the game for a bug report (modules/game_bugreport). A browser wipes
+      // the canvas after each frame, so it is taken right after the next one is drawn.
+      bugPicture: function (number) { bugPicture = number; return 1; },
       save: function () { saveSettings(); }
+    },
+    postMainLoop: function () {
+      if (!bugPicture) return;
+      var file = '/home/web_user/.local/share/Client/bug_report_' + bugPicture + '.png';
+      bugPicture = 0;
+      Module.canvas.toBlob(function (picture) {
+        if (picture) picture.arrayBuffer().then(function (data) { Module.FS.writeFile(file, new Uint8Array(data)); });
+      });
     },
     onSpeed: watchSpeed,
     pollHidden: function () { Module._web_poll(); }
   };
 
   var pan = { on: false, x: 0, y: 0 };
+  var bugPicture = 0;
   var lightNews = false;
   function setLight(on, choice) {
     light = on;
