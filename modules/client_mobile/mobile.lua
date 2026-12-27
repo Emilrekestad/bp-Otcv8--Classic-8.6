@@ -713,6 +713,7 @@ function watchScreen()
 			placeWindows()
 		end
 
+		placeCursedTag()
 		placeNotice()
 		updateTargets()
 		updateLines()
@@ -1007,16 +1008,9 @@ function placeTargets(bagRect)
 	targetRows = math.max(1, math.min(TARGETS, math.floor((lowest - y) / 28)))
 end
 
--- "Order Roll ready" (game_orderdie) comes in the middle at the top, under our bars.
--- Sideways it fits between the bars and the menu key, upright under the minimap.
-function placeNotice()
-	local notice = interface().getRootPanel():getChildById("orderRollNotice")
-
-	if not notice or not notice:isVisible() or not targetPlaces then
-		return
-	end
-
-	local width = NOTICE
+-- the free part at the top, between the bars and the menu key: from, to, and
+-- where the screen is free under them
+local function topRoom()
 	local right = interface().getRootPanel():getWidth() - inset(2) - 8
 	local low = targetPlaces.top
 	local from, to = targetPlaces.x, right
@@ -1035,6 +1029,48 @@ function placeNotice()
 		end
 	end
 
+	return from, to, low, right
+end
+
+-- Cursed Tag's clock (game_cursedtag) hangs at the top of the map, where our bars
+-- are. Between them if it fits, else (upright) under the list of monsters.
+function placeCursedTag()
+	local panel = interface().getMapPanel():getChildById("cursedTagPanel")
+
+	if not panel or not targetPlaces then
+		return
+	end
+
+	local from, to, _, right = topRoom()
+	local wanted = panel.low and 276 or 340
+	local width = math.min(wanted, to - from)
+	local x, y = math.floor((from + to - width) / 2), targetPlaces.top - 4
+
+	if width < 240 then
+		local height = interface().getRootPanel():getHeight()
+
+		width = math.min(wanted, right - targetPlaces.x)
+		x = math.floor((targetPlaces.x + right - width) / 2)
+		y = math.min(overlay.targets:getY() + TARGETS * 28 + 4, math.floor(height / 2) - 130)
+	end
+
+	if panel:getX() ~= x or panel:getY() ~= y or panel:getWidth() ~= width then
+		place(panel, x, y, width, panel:getHeight())
+	end
+end
+
+-- "Order Roll ready" (game_orderdie) comes in the middle at the top, under our bars.
+-- Sideways it fits between the bars and the menu key, upright under the minimap.
+function placeNotice()
+	local notice = interface().getRootPanel():getChildById("orderRollNotice")
+
+	if not notice or not notice:isVisible() or not targetPlaces then
+		return
+	end
+
+	local width = NOTICE
+	local from, to, low, right = topRoom()
+
 	-- under the minimap the list of monsters begins to its left
 	local targetsRight = overlay.targets:getX() + overlay.targets:getWidth() + 6
 
@@ -1046,6 +1082,13 @@ function placeNotice()
 
 	if to - from >= width then
 		x, y = math.floor((from + to - width) / 2), targetPlaces.top
+	end
+
+	-- never over the clock of Cursed Tag
+	local clock = interface().getMapPanel():getChildById("cursedTagPanel")
+
+	if clock and x < clock:getX() + clock:getWidth() and clock:getX() < x + width and y < clock:getY() + clock:getHeight() and clock:getY() < y + notice:getHeight() then
+		y = clock:getY() + clock:getHeight() + 6
 	end
 
 	if notice:getX() ~= x or notice:getY() ~= y or notice:getWidth() ~= width then
