@@ -160,6 +160,17 @@ PhoneChatLine < Label
   text-auto-resize: true
   phantom: true
 
+// something waits behind this key, see showHints in mobile.lua
+PhoneLight < UIWidget
+  anchors.top: parent.top
+  anchors.right: parent.right
+  margin: 4 4 0 0
+  size: 9 9
+  background-color: #92e07c
+  border: 1 #0e2408
+  phantom: true
+  focusable: false
+
 PhoneTile < PhoneKey
   UIWidget
     id: icon

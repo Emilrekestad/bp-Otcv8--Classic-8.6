@@ -1251,6 +1251,7 @@ function showOpen()
 
 	overlay.menu.icon:setImageSource("/images/game/mobile/phone_" .. ((sheet or panel) and "close" or "menu"))
 	overlay.menu:setOn(sheet or panel)
+	showHints()
 	overlay.chat.icon:setImageSource("/images/game/mobile/phone_" .. (chat and "close" or "chat"))
 	overlay.chat:setOn(chat)
 	updateStances()
@@ -2476,6 +2477,44 @@ local MENU = {
 	{ "Log Out", "game_interface", "tryLogout", "/images/topbuttons/logout" }
 }
 
+-- The lights of the computer's side buttons (game_sidebuttons.setHint), here on the menu's
+-- tiles, and on the Menu key while the menu is closed.
+local HINTS = { game_bao = "baoButton", game_orderdie = "loyaltyButton" }
+
+local function lamp(widget, lit)
+	local light = widget:getChildById("hint")
+
+	if lit and not light then
+		light = g_ui.createWidget("PhoneLight", widget)
+
+		light:setId("hint")
+	end
+
+	if light then
+		light:setVisible(lit)
+	end
+end
+
+function showHints()
+	local side = modules.game_sidebuttons
+
+	if not overlay or not side or not side.hasHint then
+		return
+	end
+
+	local any = false
+
+	for _, id in pairs(HINTS) do
+		any = any or side.hasHint(id)
+	end
+
+	lamp(overlay.menu, any and not overlay.menu:isOn())
+
+	for _, tile in ipairs(overlay.sheet.tiles:getChildren()) do
+		lamp(tile, HINTS[tile.module] ~= nil and side.hasHint(HINTS[tile.module]))
+	end
+end
+
 function menuEntries()
 	local entries = {}
 
@@ -2516,6 +2555,8 @@ function fillMenu()
 			tile.icon:setImageClip({ x = 0, y = 0, width = 20, height = 20 })
 		end
 
+		tile.module = entry[2]
+
 		function tile.onClick()
 			-- these live in the side panels of a computer
 			open = entry.panel and "panel" or nil
@@ -2544,6 +2585,8 @@ function dressTile()
 
 		overlay.sheet.me:setOutfit(look)
 	end
+
+	showHints()
 end
 
 -- ------------------------------------------------------------------ my screen
