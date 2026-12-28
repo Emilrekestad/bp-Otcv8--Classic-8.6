@@ -2563,10 +2563,39 @@ function fillMenu()
 
 			showOpen()
 			modules[entry[2]][entry[3]]()
+
+			if entry[2] == "game_skills" then
+				stretchSkills()
+			end
 		end
 	end
 
 	dressTile()
+end
+
+-- A finger can't scroll the Skills window, so it takes the room that is left below it.
+-- At its usual height the Food row is hidden.
+function stretchSkills()
+	local window = modules.game_skills.skillsWindow
+
+	if not window:isVisible() then
+		return
+	end
+
+	local panel = window:getParent()
+	local room = panel:getHeight() - panel:getPaddingTop() - panel:getPaddingBottom()
+
+	for _, other in ipairs(panel:getChildren()) do
+		if other ~= window and other:isVisible() then
+			room = room - other:getHeight()
+		end
+	end
+
+	local height = math.min(room, window:getMaximumHeight())
+
+	if height > window:getHeight() then
+		window:setHeight(height)
+	end
 end
 
 -- the server answers with the outfit window (game_outfit)
