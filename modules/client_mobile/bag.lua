@@ -496,7 +496,7 @@ local function fillBag(which, columns, size, space, place)
 	local text = container and (right - x > 120 and capital(container:getName()) .. "  " or "") .. (right - x > 40 and container:getItemsCount() .. "/" .. capacity or "") or tr("Nothing is open")
 
 	if which == "loot" then
-		text = container and lootTitle(container, right - x) or tr("Loot")
+		text = container and lootTitle(container) or tr("Loot")
 	end
 
 	put(panel.title, panel, x + 4, EDGE + 8, right - x - 6, 16)
