@@ -11,6 +11,8 @@ itemsPanel = nil
 radioTabs = nil
 radioItems = nil
 searchText = nil
+clearSearch = nil
+nothingFound = nil
 setupPanel = nil
 quantity = nil
 quantityScroll = nil
@@ -46,6 +48,14 @@ function init()
 
   itemsPanel = npcWindow:recursiveGetChildById('itemsPanel')
   searchText = npcWindow:recursiveGetChildById('searchText')
+  searchText.onKeyDown = onSearchKeyDown
+  searchText.onKeyPress = onSearchKeyPress
+  -- A key held down does not reach the field until its repeat begins, but it reaches the
+  -- game, where the repeat for walking is short. The window stops it on the way.
+  npcWindow:setAutoRepeatDelay(0)
+  npcWindow.onKeyPress = onSearchKeyPress
+  clearSearch = npcWindow:recursiveGetChildById('clearSearch')
+  nothingFound = npcWindow:recursiveGetChildById('nothingFound')
   setupPanel = npcWindow:recursiveGetChildById('setupPanel')
   quantityScroll = setupPanel:getChildById('quantityScroll')
   priceLabel = setupPanel:getChildById('price')
@@ -83,13 +93,17 @@ function init()
   connect(LocalPlayer, { onFreeCapacityChange = onFreeCapacityChange,
                          onInventoryChange = onInventoryChange } )
 
+  connect(g_ui, { onMousePress = onAnyMousePress })
+
   initialized = true
 end
 
 function terminate()
   initialized = false
+  leaveSearch()
   npcWindow:destroy()
-  
+
+  disconnect(g_ui, { onMousePress = onAnyMousePress })
   disconnect(g_game, {  onGameEnd = hide,
                         onOpenNpcTrade = onOpenNpcTrade,
                         onCloseNpcTrade = onCloseNpcTrade,
@@ -100,6 +114,112 @@ function terminate()
 end
 
 
+
+-- The search field and the keyboard. Keys only travel down a chain of focused widgets,
+-- and the side panels with everything in them are not focusable, so that the chat keeps
+-- the keyboard. A click in the search field therefore opens that chain up to the game's
+-- root, and it is closed again by a click anywhere else, Enter, Escape or the end of the
+-- trade: the widget that had the keyboard before (the chat) gets it back.
+local searchChain = nil
+local keysBefore = nil
+
+function enterSearch()
+  if searchChain then return end
+  local root = modules.game_interface.getRootPanel()
+  searchChain = {}
+  keysBefore = root:getFocusedChild()
+  local widget = searchText
+  while widget and widget ~= root do
+    if not widget:isFocusable() then
+      widget:setFocusable(true)
+      table.insert(searchChain, widget)
+    end
+    widget:focus()
+    widget = widget:getParent()
+  end
+  root:focus()
+end
+
+function leaveSearch()
+  if not searchChain then return end
+  local chain, before = searchChain, keysBefore
+  searchChain, keysBefore = nil, nil
+  for _, widget in ipairs(chain) do
+    if not widget:isDestroyed() then
+      widget:setFocusable(false)
+    end
+  end
+  if before and not before:isDestroyed() then
+    before:focus()
+  end
+end
+
+-- Runs before the click reaches the widget under the mouse.
+function onAnyMousePress(mousePos)
+  if not npcWindow:isExplicitlyVisible() then return end
+  local widget = g_ui.getRootWidget():recursiveGetChildByPos(mousePos, false)
+  if widget == searchText then
+    enterSearch()
+  elseif widget ~= clearSearch then
+    leaveSearch()
+  end
+end
+
+-- What a letter does elsewhere in the game (walking with WASD, hotkeys on the numbers)
+-- must not happen while a word is being written. F keys and the like still work.
+local function writes(keyCode, keyboardModifiers)
+  return keyCode >= KeySpace and keyCode <= KeyTilde and
+    (keyboardModifiers == KeyboardNoModifier or keyboardModifiers == KeyboardShiftModifier)
+end
+
+function onSearchKeyDown(widget, keyCode, keyboardModifiers)
+  if keyCode == KeyEscape then
+    -- First the word, then the keyboard.
+    if searchText:getText() ~= '' then
+      searchText:clearText()
+    else
+      leaveSearch()
+    end
+    return true
+  elseif keyCode == KeyEnter then
+    selectFirstFound()
+    leaveSearch()
+    return true
+  end
+  return writes(keyCode, keyboardModifiers)
+end
+
+function onSearchKeyPress(widget, keyCode, keyboardModifiers)
+  return writes(keyCode, keyboardModifiers)
+end
+
+function onClearSearch()
+  searchText:clearText()
+  enterSearch()
+end
+
+-- Every word of the search must be in the name, in any order: "sword fire" finds
+-- Fire Sword. The words are taken as they are written, also "(" and "-".
+local function matches(name, words)
+  name = name:lower()
+  for _, word in ipairs(words) do
+    if not name:find(word, 1, true) then
+      return false
+    end
+  end
+  return true
+end
+
+-- Enter picks the first item found, unless one is picked already.
+function selectFirstFound()
+  if selectedItem or searchText:getText() == '' then return end
+  for _, itemBox in ipairs(itemsPanel:getChildren()) do
+    if itemBox:isExplicitlyVisible() and itemBox:isEnabled() then
+      radioItems:selectWidget(itemBox)
+      return
+    end
+  end
+end
 
 -- Room for the trade: in a low game window the equipment leaves none, so the trade
 -- opens in the side panel with the most room. Where no panel has enough, the windows
@@ -218,6 +338,7 @@ end
 
 function hide()
 
+  leaveSearch()
   npcWindow:hide()
   giveRoomBack()
 
@@ -291,7 +412,10 @@ function onTradeClick()
 end
 
 function onSearchTextChange()
+  if not initialized then return end
   refreshPlayerGoods()
+  -- What was found is at the top, wherever the list stood.
+  npcWindow:recursiveGetChildById('itemsPanelListScrollBar'):setValue(0)
 end
 
 function itemPopup(self, mousePosition, mouseButton)
@@ -345,14 +469,17 @@ function ItemShowCoin()
 end
 
 function clearSelectedItem()
+  -- First: the amount goes to 0 below, and that writes a price for what is selected.
+  local wasSelected = selectedItem
+  selectedItem = nil
+  if wasSelected and radioItems then
+    radioItems:selectWidget(nil)
+  end
   priceLabel:clearText()
   tradeButton:disable()
   quantityScroll:setMinimum(0)
   quantityScroll:setMaximum(0)
-  if selectedItem then
-    radioItems:selectWidget(nil)
-    selectedItem = nil
-  end
+  setupPanel:disable()
 end
 
 function getCurrentTradeType()
@@ -428,13 +555,25 @@ function refreshItem(item)
   setupPanel:enable()
 end
 
+-- A name too long for the list ends with "...", the tooltip carries the full one.
+local function shortName(itemBox, name)
+  local room = itemsPanel:getWidth() - itemBox:getTextOffset().x - 2
+  itemBox:setText(name)
+  if room <= 0 then return name end
+  local text = name
+  while #text > 1 and itemBox:getTextSize().width > room do
+    text = text:sub(1, -2)
+    itemBox:setText(text:trim() .. '...')
+  end
+  return itemBox:getText()
+end
+
 function refreshTradeItems()
   local layout = itemsPanel:getLayout()
   layout:disableUpdates()
   ItemShowCoin()
   clearSelectedItem()
 
-  searchText:clearText()
   setupPanel:disable()
   itemsPanel:destroyChildren()
 
@@ -451,18 +590,20 @@ function refreshTradeItems()
     local text = ''
     local price = formatCurrency(item.price)
     local name = item.name
-    text = text .. name
+    text = text .. shortName(itemBox, name)
     if showWeight then
       local weight = string.format('%.2f', item.weight) .. ' ' .. WEIGHT_UNIT
       text = text .. '\n' .. price .. ', '.. weight
     end
     itemBox:setText(text)
-    -- Long names are cut off at the scrollbar; the tooltip carries the full one.
     itemBox:setTooltip(name)
     local itemWidget = itemBox:getChildById('item')
     itemWidget:setItem(item.ptr)
     ItemsDatabase.setTier(itemWidget, item.ptr)
-    itemWidget.onMouseRelease = itemPopup
+    -- The whole row answers a right click, not only the picture.
+    itemBox.onMouseRelease = function(_, mousePosition, mouseButton)
+      return itemPopup(itemWidget, mousePosition, mouseButton)
+    end
     radioItems:addWidget(itemBox)
   end
 
@@ -478,7 +619,9 @@ function refreshPlayerGoods()
   moneyLabel:setText(formatCurrency(playerMoney))
 
   local currentTradeType = getCurrentTradeType()
-  local searchFilter = searchText:getText():lower()
+  local words = {}
+  for word in searchText:getText():lower():gmatch('%S+') do table.insert(words, word) end
+  local found = 0
   local foundSelectedItem = false
 
   local items = itemsPanel:getChildCount()
@@ -492,14 +635,19 @@ function refreshPlayerGoods()
     local icon = itemWidget:getChildById('item')
     if icon then icon:setOpacity(canTrade and 1 or 0.35) end
 
-    local searchCondition = (searchFilter == '') or (searchFilter ~= '' and string.find(item.name:lower(), searchFilter) ~= nil)
     local showAllItemsCondition = (currentTradeType == BUY) or (not showAllItems:isChecked()) or canTrade
-    itemWidget:setVisible(searchCondition and showAllItemsCondition)
+    local visible = matches(item.name, words) and showAllItemsCondition
+    itemWidget:setVisible(visible)
+    if visible then found = found + 1 end
 
     if selectedItem == item and itemWidget:isEnabled() and itemWidget:isVisible() then
       foundSelectedItem = true
     end
   end
+
+  clearSearch:setVisible(searchText:getText() ~= '')
+  nothingFound:setText(found > 0 and '' or items > 0 and tr('Nothing found.') or
+    currentTradeType == BUY and tr('Nothing for sale here.') or tr('Nothing to sell here.'))
 
   if not foundSelectedItem then
     clearSelectedItem()
@@ -533,6 +681,7 @@ function onOpenNpcTrade(items)
     end
   end
 
+  searchText:clearText()
   refreshTradeItems()
   addEvent(show) -- player goods has not been parsed yet
 end

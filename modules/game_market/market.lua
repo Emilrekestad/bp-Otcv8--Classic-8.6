@@ -257,6 +257,15 @@ local function interesting(entry)
 	return summary[entry.id] ~= nil and #summary[entry.id] > 0 or owned[entry.id] ~= nil
 end
 
+-- Every word of the search has to be in the name, in any order: "plate magic" finds
+-- Magic Plate Armor too.
+local function allWords(name, words)
+	for _, word in ipairs(words) do
+		if not name:find(word, 1, true) then return nil end
+	end
+	return 0
+end
+
 refreshList = function()
 	local text = child('search'):getText():lower():gsub('^%s+', ''):gsub('%s+$', '')
 	local option = child('category'):getCurrentOption()
@@ -268,8 +277,10 @@ refreshList = function()
 	-- Names that begin with the words come first, then a word in the name, then
 	-- the rest. In each: first what somebody sells, wants or owns.
 	local groups = { {}, {}, {}, {}, {}, {} }
+	local words = {}
+	for word in text:gmatch('%S+') do words[#words + 1] = word end
 	for _, entry in ipairs(catalog) do
-		local at = text == '' and 1 or entry.name:find(text, 1, true)
+		local at = text == '' and 1 or entry.name:find(text, 1, true) or allWords(entry.name, words)
 		if at and (category == 0 or entry.category == category) and (not craftable or entry.craftable) and
 				(not level or entry.level <= (info.level or 0)) and (not vocation or rightVocation(entry)) and
 				(not mine or (tier and countOf(entry.id, tier) > 0 or not tier and owned[entry.id])) then
@@ -991,7 +1002,7 @@ local function onInfo(data)
 	stars = data.stars or oldStars
 	child('gold'):setText(money(data.gold))
 	child('coins'):setText(money(data.coins))
-	child('coinIcon'):setItemId(data.coin)
+	child('coinIcon'):setImageSource('/images/store/coin')
 	child('goldIcon'):setImageSource('/images/store/icon-goldcoin')
 
 	if data.open == 1 then
@@ -1002,6 +1013,11 @@ local function onInfo(data)
 		window:focus()
 		fit()
 		if wanted or page ~= 'market' then showPage('market') end
+		-- Ready to type at once, over the word from last time. (On a phone the field opens the keyboard when it is touched.)
+		if not g_app.isMobile() then
+			child('search'):recursiveFocus()
+			child('search'):selectAll()
+		end
 	end
 	if not window:isVisible() then return end
 	refreshStars()
@@ -1245,11 +1261,9 @@ function init()
 		searchEvent = scheduleEvent(function() toTop('items') refreshList() end, 120)
 	end
 	child('clear').onClick = function()
+		-- As in Tibia: the word goes, the filters above stay as they are.
 		child('search'):setText('')
-		category:setCurrentIndex(1, true)
-		for _, id in ipairs({ 'onlyMine', 'onlyLevel', 'onlyVoc', 'onlyCraftable' }) do child(id):setChecked(false) end
-		toTop('items')
-		refreshList()
+		child('search'):recursiveFocus()
 	end
 
 	child('star').onClick = toggleStar

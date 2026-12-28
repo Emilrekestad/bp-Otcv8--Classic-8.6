@@ -3,12 +3,22 @@ NPCOfferLabel < Label
   anchors.top: prev.top
   text-auto-resize: true
 
+NPCTab < TabButton
+  size: 40 20
+  color: #9a9a9a
+
+  $on:
+    color: #ffffff
+
+  $hover !on:
+    color: #dfdfdf
+
 NPCItemBox < UICheckBox
   color: #ffffff
   text-align: left
   background-color: #404040
   opacity: 1
-  text-offset: 45  2
+  text-offset: 40 2
   @onCheckChange: modules.game_npctrade.onItemBoxChecked(self)
 
   Item
@@ -37,7 +47,7 @@ MiniWindow
   id: npcWindow
   !text: tr('NPC Trade')
   size: 200 430
-  icon-rect: 4 4 18 18
+  icon-rect: 4 4 12 12
   icon: image/trade
   text-align: topLeft
   &save: true
@@ -70,11 +80,10 @@ MiniWindow
       margin-top: 25
       margin-left: 15    
 
-    TabButton
+    NPCTab
       id: buyTab
       !tooltip: tr("List of items that you're able to buy")
       !text: tr('Buy')
-      size: 40 20
       checked: true
       on: true
       anchors.right: parent.right
@@ -82,11 +91,10 @@ MiniWindow
       margin-top: 5
       margin-right: 15
 
-    TabButton
+    NPCTab
       id: sellTab
       !tooltip: tr("List of items that you're able to sell")
       !text: tr('Sell')
-      size: 40 20
       anchors.right: buyTab.right
       anchors.top: buyTab.bottom
       margin-right: -0
@@ -122,15 +130,49 @@ MiniWindow
           cell-size: 200 35
           auto-spacing: true   
 
+      Label
+        id: nothingFound
+        anchors.left: parent.left
+        anchors.right: itemsPanelListScrollBar.left
+        anchors.top: parent.top
+        margin-top: 12
+        height: 16
+        text-align: center
+        color: #a8a8a8
+        phantom: true
+
     TextEdit
       id: searchText
       anchors.left: parent.left
       anchors.bottom: setupPanel.top
       width: 165
+      height: 20
       margin-left: 15
       margin-bottom: 8
+      padding-left: 4
+      padding-right: 20
+      padding-top: 3
+      text-align: topLeft
+      max-length: 40
       placeholder: Type to search
-      @onTextChange: modules.game_npctrade.onSearchTextChange()     
+      placeholder-align: topLeft
+      placeholder-font: verdana-11px-antialised
+      @onTextChange: modules.game_npctrade.onSearchTextChange()
+
+    UIButton
+      id: clearSearch
+      size: 18 18
+      anchors.right: searchText.right
+      anchors.verticalCenter: searchText.verticalCenter
+      margin-right: 1
+      visible: false
+      focusable: false
+      image-source: image/clear-up
+      !tooltip: tr('Clear the search')
+      @onClick: modules.game_npctrade.onClearSearch()
+
+      $pressed:
+        image-source: image/clear-down
 
     FlatPanel
       id: setupPanel

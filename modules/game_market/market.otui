@@ -56,7 +56,7 @@ MkEdit < TextEdit
   font: verdana-11px-rounded
   color: #dfdfdf
   text-align: topLeft
-  padding-top: 4
+  padding-top: 5
   padding-left: 6
 
 MkCheck < CheckBox
@@ -584,7 +584,7 @@ MarketWindow < MainWindow
         anchors.right: parent.right
         size: 22 22
         text: X
-        !tooltip: tr('Clear the search and the filters.')
+        !tooltip: tr('Clear the search')
 
       MkEdit
         id: search
@@ -1014,12 +1014,14 @@ MarketWindow < MainWindow
     border-color: #1a1a1a
     focusable: false
 
-    MkItem
+    // The small coin, as in the Store (Emil: the number, then the small coin).
+    UIWidget
       id: coinIcon
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      margin-right: 4
-      size: 18 18
+      margin-right: 5
+      size: 12 12
+      phantom: true
 
     MkLabel
       id: coins
