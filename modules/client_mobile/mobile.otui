@@ -239,6 +239,93 @@ PhoneBag < PhoneIron
 PhoneSheet < PhoneIron
   visible: false
 
+// a thing that is being dragged, above the finger
+PhoneHeld < UIWidget
+  image-source: /images/game/mobile/phone_key_hot
+  image-border: 6
+  image-smooth: false
+  phantom: true
+  focusable: false
+
+  PhonePicture
+    id: picture
+    anchors.fill: parent
+    margin: 4
+
+// Loot Bags (loot.lua): a kind and its bag, or a bag and what is in it
+PhoneLootRow < PhoneKey
+  PhonePicture
+    id: picture
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 6
+    size: 32 32
+
+  Label
+    id: name
+    anchors.left: picture.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 8
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #dfdfdf
+    phantom: true
+
+  Label
+    id: count
+    anchors.left: name.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 8
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #9f9f9f
+    phantom: true
+
+  PhonePicture
+    id: bag
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
+    size: 32 32
+
+  Label
+    id: value
+    anchors.right: bag.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
+    text-auto-resize: true
+    font: verdana-11px-rounded
+    color: #ffb85c
+    phantom: true
+
+  PhonePicture
+    id: thing1
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
+    size: 26 26
+
+  PhonePicture
+    id: thing2
+    anchors.right: thing1.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 2
+    size: 26 26
+
+  PhonePicture
+    id: thing3
+    anchors.right: thing2.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 2
+    size: 26 26
+
+  PhonePicture
+    id: thing4
+    anchors.right: thing3.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 2
+    size: 26 26
+
 PhoneTextKey < PhoneKey
   size: 74 38
   font: verdana-11px-rounded
@@ -529,3 +616,27 @@ UIWidget
         cell-size: 176 38
         cell-spacing: 6
         flow: true
+
+  PhoneSheet
+    id: loot
+
+    UIWidget
+      id: rows
+      anchors.fill: parent
+      phantom: true
+
+    Label
+      id: title
+      anchors.left: parent.left
+      anchors.top: parent.top
+      margin: 17 0 0 14
+      text-auto-resize: true
+      font: verdana-11px-rounded
+      color: #ffffff
+      phantom: true
+
+    PhoneHeadKey
+      id: back
+      anchors.right: parent.right
+      anchors.top: parent.top
+      margin: 8 8 0 0

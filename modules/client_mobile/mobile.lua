@@ -21,6 +21,7 @@ local SIDE_KEY = 44
 local SLOT_GAP = 5
 local SLOTS = 9
 local TARGETS = 4
+local TARGET_WIDTH = 108
 local LINES = 3
 local LINE_TIME = 8000
 local WALK_EVENT = 30
@@ -313,6 +314,7 @@ function init()
 	})
 
 	bagInit()
+	lootInit()
 
 	screenEvent = cycleEvent(watchScreen, SCREEN_EVENT)
 
@@ -336,6 +338,7 @@ function terminate()
 
 	offline()
 	bagTerminate()
+	lootTerminate()
 	zoomTerminate()
 	removeEvent(screenEvent)
 	disconnect(g_game, {
@@ -378,6 +381,7 @@ function online()
 				return
 			end
 
+			lootOnline()
 			bagOnline()
 			layout()
 			updateStatus()
@@ -407,6 +411,7 @@ function offline()
 		overlay:hide()
 		overlay.sheet:hide()
 		overlay.screen:hide()
+		overlay.loot:hide()
 		overlay.lines:destroyChildren()
 		overlay.targets:destroyChildren()
 	end
@@ -626,7 +631,7 @@ function watchScreen()
 	applyLight()
 
 	-- the backpack can close or change in the middle of a drag
-	if held and not g_ui.getDraggingWidget() then
+	if held and not g_ui.getDraggingWidget() and not isResting() then
 		dropHeld()
 	end
 
@@ -885,6 +890,25 @@ function layout()
 	local gearY = upright and top + math.max(mapSize, SIDE_KEY, under - top - 6) + 6 or top
 	local lowest = upright and math.floor(height / 2) - 50 or padY - 4
 
+	-- what lies in a body: under the character, upright next to the monster list,
+	-- sideways between the pad and the keys
+	local lootPlace = {
+		x = left + TARGET_WIDTH + 6,
+		y = math.floor(height / 2) + 32,
+		right = right,
+		bottom = math.min(padY, overlay.slots:getY(), sideY) - 6
+	}
+
+	if not upright then
+		lootPlace = {
+			x = left + 6 + PAD + 8,
+			y = math.floor(height / 2) + 28,
+			right = keysX - SIDE_KEY - 14,
+			bottom = bottom - 6,
+			middle = true
+		}
+	end
+
 	placeBag({
 		x = left,
 		y = upright and gearY or under,
@@ -896,7 +920,8 @@ function layout()
 		top = top,
 		floor = bottom - 6,
 		left = left,
-		edge = right
+		edge = right,
+		loot = lootPlace
 	})
 
 	-- the nearest monsters, where the bag leaves room
@@ -963,7 +988,8 @@ function layout()
 	end
 
 	placeSheet(overlay.sheet, #menuEntries(), 96, 58, left, right, top, bottom)
-	placeSheet(overlay.screen, #OPTIONS + 2, 158, 38, left, right, top, bottom)
+	placeSheet(overlay.screen, #OPTIONS + 3, 158, 38, left, right, top, bottom)
+	placeLootBags(left, top, right, bottom - 6)
 	showOpen()
 end
 
@@ -998,11 +1024,11 @@ function placeTargets(bagRect)
 	end
 
 	if isMoved("targets") then
-		x, y = placeOf("targets", x, y, 108, 28)
+		x, y = placeOf("targets", x, y, TARGET_WIDTH, 28)
 		lowest = overlay:getHeight()
 	end
 
-	placeOf("targets", x, y, 108, 28)
+	placeOf("targets", x, y, TARGET_WIDTH, 28)
 	place(overlay.targets, x, y)
 
 	targetRows = math.max(1, math.min(TARGETS, math.floor((lowest - y) / 28)))
@@ -1123,13 +1149,14 @@ end
 function showOpen()
 	local panels = interface().getRootPanel():getChildById("gameRightPanels")
 	local console = interface().getBottomPanel()
-	local panel, chat, sheet = open == "panel", open == "chat", open == "menu" or open == "screen"
+	local panel, chat, sheet = open == "panel", open == "chat", open == "menu" or open == "screen" or open == "loot"
 	local playing = not panel and not sheet
 
 	panels:setVisible(panel)
 	console:setVisible(chat)
 	overlay.sheet:setVisible(open == "menu")
 	overlay.screen:setVisible(open == "screen")
+	overlay.loot:setVisible(open == "loot")
 	-- sideways the side panels take the place of the minimap and the menu key
 	local covered = panel and windowPlaces.panels and windowPlaces.panels[2] == 0
 
@@ -1148,7 +1175,12 @@ function showOpen()
 	local bagRect = showBag(playing and not chat and overlay:isVisible())
 
 	overlay.targets:setVisible(playing and not chat and choice("phoneTargets") == 2)
-	overlay.lines:setVisible(playing and not chat and choice("phoneLines") == 2)
+
+	-- the chat lines make room for what lies in a body
+	local lootRect = showLoot(playing and not chat and overlay:isVisible())
+	local covered = lootRect and lootRect.y + lootRect.height > overlay.lines:getY() and lootRect.y < overlay.lines:getY() + overlay.lines:getHeight()
+
+	overlay.lines:setVisible(playing and not chat and choice("phoneLines") == 2 and not (covered and not isEditing()))
 	placeTargets(bagRect)
 
 	overlay.menu.icon:setImageSource("/images/game/mobile/phone_" .. ((sheet or panel) and "close" or "menu"))
@@ -1183,6 +1215,8 @@ function showOpen()
 
 	if open == "menu" then
 		fillMenu()
+	elseif open == "loot" then
+		fillLootBags()
 	end
 
 	overlay:raise()
@@ -1614,23 +1648,39 @@ function tapWhileAiming(control, thing)
 	end
 end
 
--- the picture of the item follows the finger, a little above it so the thumb does
--- not hide it
+-- the picture of the item follows the finger, above it so the thumb does not hide it
+local HELD = 56
+local ABOVE = 22
+
 local function follow(mousePos)
 	if held then
-		held:setPosition({ x = mousePos.x - 22, y = mousePos.y - 44 })
+		held:setPosition({ x = mousePos.x - HELD / 2, y = mousePos.y - HELD - ABOVE })
 		held:raise()
+		lightKey(mousePos)
 	end
 end
 
-local function hold(itemId, mousePos)
+local function hold(itemId, mousePos, count)
 	dropHeld()
 
-	held = g_ui.createWidget("UIItem", g_ui.getRootWidget())
-	held:setItemId(itemId)
-	held:setSize({ width = 44, height = 44 })
-	held:setPhantom(true)
+	held = g_ui.createWidget("PhoneHeld", g_ui.getRootWidget())
+	held.picture:setItemId(itemId)
+
+	if count and count > 1 then
+		held.picture:setItemCount(count)
+	end
+
+	held:setSize({ width = HELD, height = HELD })
 	follow(mousePos)
+end
+
+-- for loot.lua: a thing that is dragged after a rest
+followFinger = follow
+
+function holdThing(thing, mousePos)
+	hold(thing:getId(), mousePos, thing:getCount())
+
+	return held
 end
 
 -- From a slot onto the map: the same as tapping the slot and then the target.
@@ -1715,6 +1765,19 @@ function replaceFunctions()
 	oldFunctions.processMouseAction = game.processMouseAction
 
 	function game.processMouseAction(menuPosition, button, autoWalkPos, lookThing, useThing, creatureThing, attackCreature, marking)
+		-- a finger that rests on a thing: it may drag it after all
+		if button == MouseRightButton and not marking then
+			local thing = useThing or lookThing
+
+			if autoWalkPos then
+				local tile = g_map.getTile(autoWalkPos)
+
+				thing = tile and tile:getTopMoveThing()
+			end
+
+			restOn(thing and thing:isItem() and thing:getPosition() and not isAssigning() and (not autoWalkPos or not thing:isNotMoveable()) and thing or nil, menuPosition)
+		end
+
 		if button == MouseLeftButton and not marking then
 			local player = g_game.getLocalPlayer()
 			local creature = attackCreature or creatureThing
@@ -1764,6 +1827,12 @@ function replaceFunctions()
 				return true
 			end
 
+			if not autoWalkPos and useThing and useThing:isItem() and not useThing:isContainer() and isLoot(useThing) then
+				takeLoot(useThing)
+
+				return true
+			end
+
 			if not autoWalkPos and useThing and useThing:isContainer() then
 				if useThing:getParentContainer() then
 					g_game.open(useThing, useThing:getParentContainer())
@@ -1781,6 +1850,18 @@ function replaceFunctions()
 		end
 
 		return oldFunctions.processMouseAction(menuPosition, button, autoWalkPos, lookThing, useThing, creatureThing, attackCreature, marking)
+	end
+
+	oldFunctions.moveStackableItem = game.moveStackableItem
+
+	function game.moveStackableItem(item, position)
+		if overlay and takesAll(item, position) then
+			g_game.move(item, position, item:getCount())
+
+			return
+		end
+
+		oldFunctions.moveStackableItem(item, position)
 	end
 
 	-- the pointer of a computer shows that a rune is chosen, a finger does not
@@ -1929,7 +2010,7 @@ function replaceFunctions()
 		if started and overlay then
 			local thing = self:getItem()
 
-			hold(thing:getId(), mousePos)
+			hold(thing:getId(), mousePos, thing:getCount())
 
 			held.forSlot = open == nil and thing:getPosition().x == 65535 and not ItemsDatabase.isPotionOrRune(thing:getId())
 
@@ -1952,9 +2033,50 @@ function replaceFunctions()
 
 		return oldFunctions.itemDragLeave(self, droppedWidget, mousePos)
 	end
+
+	-- a thing on the ground shows itself under the finger too
+	oldFunctions.mapDragEnter = map.onDragEnter
+	oldFunctions.mapDragMove = map.onDragMove
+	oldFunctions.mapDragLeave = map.onDragLeave
+
+	function map:onDragEnter(mousePos)
+		local started = oldFunctions.mapDragEnter(self, mousePos)
+		local thing = started and overlay and self.currentDragThing
+
+		if thing and thing:isItem() then
+			hold(thing:getId(), mousePos, thing:getCount())
+		end
+
+		return started
+	end
+
+	function map:onDragMove(mousePos, mouseMoved)
+		follow(mousePos)
+
+		return oldFunctions.mapDragMove(self, mousePos, mouseMoved)
+	end
+
+	function map:onDragLeave(droppedWidget, mousePos)
+		dropHeld()
+
+		return oldFunctions.mapDragLeave(self, droppedWidget, mousePos)
+	end
+
+	-- the bag key takes things too: into the backpack on the back
+	function overlay.bag:onDrop(dragged)
+		local thing = dragged and dragged.currentDragThing
+
+		if not thing or dragged.fromSlot or not thing:isItem() then
+			return false
+		end
+
+		return dropOn(thing, { x = 65535, y = InventorySlotBack, z = 0 })
+	end
 end
 
 function dropHeld()
+	lightKey(nil)
+
 	if held then
 		local forSlot = held.forSlot
 
@@ -2262,6 +2384,7 @@ end
 -- name, module, function, picture. A module that is not in the client is left out.
 local MENU = {
 	{ "My Screen", "client_mobile", "openScreen", "/images/topbuttons/options" },
+	{ "Loot Bags", "client_mobile", "openLootBags", "/images/game/mobile/phone_bag", whole = true },
 	{ "Skills", "game_skills", "toggle", "/modules/game_sidebuttons/buttons/skills", panel = true },
 	{ "Battle", "game_battle", "toggle", "/modules/game_sidebuttons/buttons/battle", panel = true },
 	{ "Friends", "game_viplist", "toggle", "/modules/game_sidebuttons/buttons/vip_list", panel = true },
@@ -2331,6 +2454,12 @@ end
 
 -- ------------------------------------------------------------------ my screen
 
+function showSheet(name)
+	open = name
+
+	showOpen()
+end
+
 function openScreen()
 	open = "screen"
 
@@ -2352,6 +2481,7 @@ function fillScreen()
 	overlay.screen.rows:destroyChildren()
 
 	row("Move and resize", "Edit", startEditing)
+	row("Loot bags", "Choose", function () addEvent(openLootBags) end)
 
 	for _, option in ipairs(OPTIONS) do
 		local name = option[1]

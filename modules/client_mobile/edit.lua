@@ -17,6 +17,7 @@ local PARTS = {
 	{ "keys", "Hotkeys", true },
 	{ "side", "Buttons" },
 	{ "bag", "Bag", true },
+	{ "loot", "Loot", true },
 	{ "gear", "Equipment", true }
 }
 
