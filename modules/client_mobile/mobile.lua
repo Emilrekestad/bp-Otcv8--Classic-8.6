@@ -989,7 +989,16 @@ function layout()
 	end
 
 	-- three in a row on the smallest phones too, or the tiles get too low for their pictures
-	placeSheet(overlay.sheet, #menuEntries(), right - left < 320 and 88 or 96, 58, left, right, top, bottom)
+	local tileWidth = right - left < 320 and 88 or 96
+
+	-- sideways seven in a row, so a fifth row does not cover the key that closes the menu
+	if not upright then
+		local seventh = math.floor((right - left - 14) / 7) - 6
+
+		tileWidth = seventh >= 84 and math.min(96, seventh) or tileWidth
+	end
+
+	placeSheet(overlay.sheet, #menuEntries(), tileWidth, 58, left, right, top, bottom)
 	placeSheet(overlay.screen, #OPTIONS + 3, 158, 38, left, right, top, bottom)
 	placeLootBags(left, top, right, bottom - 6)
 	showOpen()
@@ -997,7 +1006,7 @@ end
 
 -- as many tiles next to each other as fit
 function placeSheet(sheet, count, tileWidth, tileHeight, left, right, top, bottom)
-	local columns = math.max(1, math.floor((math.min(right - left, 680) - 14) / (tileWidth + 6)))
+	local columns = math.max(1, math.floor((math.min(right - left, 740) - 14) / (tileWidth + 6)))
 
 	-- a low screen gets lower tiles instead of losing the last row
 	local rows = math.ceil(count / columns)
