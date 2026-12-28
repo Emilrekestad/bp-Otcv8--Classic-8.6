@@ -13,8 +13,10 @@ local OPCODE_SUPPLY_STASH_SEND = 0x29
 local SUPPLY_STASH_DETAILS_MARKER = 0x5353
 local SUPPLY_STASH_ITEM_ID = 28750
 local ACTION_OPEN = 1
-local ACTION_STOW_ALL = 2
 local ACTION_WITHDRAW = 3
+local ACTION_STOW_DEPOT = 4
+local ACTION_STOW_BACKPACK = 5
+local TIER_CRAFTABLE = 5
 
 local CATEGORY_ARMORS = MarketCategory and MarketCategory.Armors or 1
 local CATEGORY_AMULETS = MarketCategory and MarketCategory.Amulets or 2
@@ -63,6 +65,7 @@ local categoryOptions = {
 	{text = "Show runes", data = CATEGORY_RUNES},
 	{text = "Show armors", data = CATEGORY_ARMORS},
 	{text = "Show amulets", data = CATEGORY_AMULETS},
+	{text = "Show rings", data = MarketCategory and MarketCategory.Rings or 11},
 	{text = "Show boots", data = CATEGORY_BOOTS},
 	{text = "Show helmets and hats", data = CATEGORY_HELMETS},
 	{text = "Show legs", data = CATEGORY_LEGS},
@@ -124,7 +127,7 @@ local isMouseOverSupplyStash
 
 local function showStashDropBlockedMessage()
 	if modules.game_textmessage and modules.game_textmessage.displayFailureMessage then
-		modules.game_textmessage.displayFailureMessage("Put items in your backpack or Depot Locker boxes 1 to 15, then use Stow All.")
+		modules.game_textmessage.displayFailureMessage("Use Stow Depot or Stow Backpack to put things in the stash.")
 	end
 	return true
 end
@@ -428,20 +431,20 @@ end
 
 function withdrawHide()
 	withdrawWindow:hide()
+	modules.game_interface.getRootPanel():focus()
 end	
 
 function placeholder()
 	refreshItemList()
 end
 
-function stowAll()
-	debugLog("stowAll clicked")
-	sendSupplyRequest(ACTION_STOW_ALL)
-	scheduleEvent(function()
-		if window and window:isVisible() then
-			requestOpen()
-		end
-	end, 300)
+-- The server answers with the new stash.
+function stowDepot()
+	sendSupplyRequest(ACTION_STOW_DEPOT)
+end
+
+function stowBackpack()
+	sendSupplyRequest(ACTION_STOW_BACKPACK)
 end
 
 function emptyItemList()
@@ -594,8 +597,20 @@ local function getItemInfo(itemId, rowData)
 	return info
 end
 
-local function getItemDisplayName(itemId, rowData)
-	return getItemInfo(itemId, rowData).name
+-- "golden legs" -> "Golden Legs", and "Craftable Golden Legs" for the Forge's.
+local function getItemDisplayName(itemId, rowData, tier)
+	local name = getItemInfo(itemId, rowData).name:gsub("(%a)([%w']*)", function(first, rest)
+		return first:upper() .. rest
+	end)
+	return tier == TIER_CRAFTABLE and "Craftable " .. name or name
+end
+
+-- 12345 -> 12,345. From 100,000 on it is short, so that it fits on the item.
+local function formatAmount(amount, isShort)
+	if isShort and amount >= 100000 then
+		return amount >= 10000000 and math.floor(amount / 1000000) .. "kk" or math.floor(amount / 1000) .. "k"
+	end
+	return (tostring(amount):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
 end
 
 local function itemMatchesCategory(itemId, rowData)
@@ -650,13 +665,13 @@ function onWithdrawTyped(text)
 	end
 end
 
-local function openWithdrawWindow(itemId, amount, tier)
+local function openWithdrawWindow(itemId, amount, tier, name)
 	hideWindow()
+	withdrawWindow:setText(name)
 	withdrawWindow:show()
 	withdrawWindow:raise()
 	withdrawWindow:focus()
 	withdrawWindow:unlock()
-	modules.game_interface.getRootPanel():focus()
 
 	tier = math.max(0, math.min(10, tonumber(tier) or 0))
 	local displayItem = Item.create(itemId)
@@ -672,7 +687,7 @@ local function openWithdrawWindow(itemId, amount, tier)
 	withdrawMax = amount
 	withdrawWindow.countEdit:setText('1')
 	withdrawWindow.countEdit:focus()
-	withdrawWindow.countEdit:setCursorPos(1)
+	withdrawWindow.countEdit:selectAll()
 	withdrawWindow.countScrollBar.onValueChange = function(widget, value)
 		withdrawWindow.count:setText(value)
 		if tonumber(withdrawWindow.countEdit:getText()) ~= value then
@@ -705,6 +720,12 @@ local function openWithdrawWindow(itemId, amount, tier)
 		withdrawHide()
 		modules.game_interface.getRootPanel():focus()
 	end
+
+	-- The Market sells straight from the stash, so nothing has to be carried.
+	withdrawWindow:recursiveGetChildById('buttonSell').onClick = function()
+		withdrawHide()
+		modules.game_market.show(itemId, tier)
+	end
 end
 
 function refreshItemList()
@@ -718,7 +739,7 @@ function refreshItemList()
 		local itemId = rowData.itemId or rowData[1]
 		local amount = rowData.amount or rowData[2]
 		local tier = rowData.tier or rowData[3] or 0
-		local name = getItemDisplayName(itemId, rowData)
+		local name = getItemDisplayName(itemId, rowData, tier)
 		if itemMatchesCategory(itemId, rowData) and itemMatchesSearch(itemId, name) then
 			local row = g_ui.createWidget('StashItem', supplyItems)
 			row.index = i
@@ -731,15 +752,15 @@ function refreshItemList()
 			row:setItem(displayItem)
 			ItemsDatabase.setTier(row, displayItem)
 			row:setDraggable(false)
-			row:setTooltip(name)
+			row:setTooltip(formatAmount(amount) .. " x " .. name)
 			markSupplyStashDropBlocked(row)
 
 			local countText = row:recursiveGetChildById('count')
-			countText:setText(tostring(amount))
+			countText:setText(formatAmount(amount, true))
 			markSupplyStashDropBlocked(countText)
 
 			row.onClick = function(self)
-				openWithdrawWindow(itemId, amount, tier)
+				openWithdrawWindow(itemId, amount, tier, name)
 			end
 			row.onDrop = onSupplyDrop
 		end
@@ -755,6 +776,10 @@ function setup(itemData, sizeLeft)
 	debugLog("setup start: items=" .. tostring(#itemData) .. ", sizeLeft=" .. tostring(sizeLeft))
 	showWindow()
 	currentItemData = itemData
+	table.sort(currentItemData, function(a, b)
+		local first, second = getItemInfo(a.itemId, a).name:lower(), getItemInfo(b.itemId, b).name:lower()
+		return first < second or first == second and (a.tier or 0) < (b.tier or 0)
+	end)
 	currentSizeLeft = sizeLeft or 0
 	refreshItemList()
 end

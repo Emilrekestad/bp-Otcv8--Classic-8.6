@@ -1,62 +1,1073 @@
+// The Market, laid out like the one in Tibia: the items on the left; Sell Offers,
+// Buy Offers and Create Offer on the right; the pages as buttons at the bottom.
+// market.lua fits the window to the screen and draws the long lists from a
+// handful of rows.
+//
+// Every style here starts with Mk: styles are global in the client.
+
+MkPanel < Panel
+  image-source: /images/ui/panel_flat
+  image-border: 3
+  image-color: #b8b8b8
+  focusable: false
+
+MkLabel < Label
+  font: verdana-11px-rounded
+  color: #c0c0c0
+  text-auto-resize: false
+  phantom: true
+
+MkStrong < MkLabel
+  font: verdana-11px-rounded
+  color: #dfdfdf
+
+MkButton < UIButton
+  size: 80 22
+  font: verdana-11px-rounded
+  image-source: /images/ui/buttons
+  image-clip: 0 0 43 20
+  image-border: 3
+  image-color: #dcdcdc
+  color: #e8e8e8
+  focusable: false
+  change-cursor-image: true
+  cursor: pointer
+
+  $hover !disabled:
+    image-color: #ffffff
+    color: #ffffff
+
+  $pressed:
+    image-clip: 0 20 43 20
+    text-offset: 1 2
+
+  $on:
+    image-clip: 0 20 43 20
+    image-color: #ffffff
+    color: #ffd877
+
+  $disabled:
+    image-color: #a8a8a8
+    color: #8a8a8a
+    change-cursor-image: false
+
+MkEdit < TextEdit
+  height: 22
+  font: verdana-11px-rounded
+  color: #dfdfdf
+  text-align: topLeft
+  padding-top: 4
+  padding-left: 6
+
+MkCheck < CheckBox
+  height: 14
+  font: verdana-11px-rounded
+  color: #dcdcdc
+  text-offset: 18 0
+
+MkItem < UIItem
+  size: 32 32
+  virtual: true
+  phantom: true
+
+// A row like in Tibia: flat, every other one a little lighter (market.lua sets
+// that), the chosen one light.
+MkRow < UIWidget
+  focusable: false
+  change-cursor-image: true
+  cursor: pointer
+  background-color: #414141
+
+MkSlot < UIWidget
+  size: 36 36
+  image-source: /images/ui/item
+  image-border: 2
+
+// A filter: a small button that stays in.
+MkFilter < UICheckBox
+  height: 20
+  font: verdana-11px-rounded
+  text-align: center
+  image-source: /images/ui/buttons
+  image-clip: 0 0 43 20
+  image-border: 3
+  image-color: #dcdcdc
+  color: #c0c0c0
+  focusable: false
+  change-cursor-image: true
+  cursor: pointer
+
+  $hover:
+    color: #ffffff
+
+  $checked:
+    image-clip: 0 20 43 20
+    color: #ffffff
+    text-offset: 1 1
+
+MkSlider < HorizontalScrollBar
+  height: 12
+  minimum: 1
+  maximum: 1
+  step: 1
+
+// One item in the list on the left.
+MkListRow < MkRow
+  height: 36
+  anchors.left: parent.left
+  anchors.right: parent.right
+  anchors.top: parent.top
+
+  MkItem
+    id: item
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 3
+
+  MkLabel
+    id: name
+    anchors.left: item.right
+    anchors.right: parent.right
+    anchors.top: parent.top
+    margin: 4 4 0 6
+    height: 14
+    color: #dfdfdf
+
+  MkLabel
+    id: price
+    anchors.left: name.left
+    anchors.right: owned.left
+    anchors.top: name.bottom
+    height: 14
+
+  MkLabel
+    id: owned
+    anchors.right: parent.right
+    anchors.top: name.bottom
+    margin-right: 5
+    size: 66 14
+    text-align: topRight
+
+// One starred item.
+MkStar < MkSlot
+  focusable: false
+  change-cursor-image: true
+  cursor: pointer
+
+  $!on:
+    border-width: 0
+
+  $on:
+    border-width: 1
+    border-color: #ffffff
+
+  MkItem
+    id: item
+    anchors.centerIn: parent
+
+// One offer: Name, Kind, Amount, Piece Price, Total Price, Ends At.
+MkOffer < MkRow
+  anchors.left: parent.left
+  anchors.right: parent.right
+  anchors.top: parent.top
+
+  MkLabel
+    id: ends
+    anchors.right: parent.right
+    anchors.top: parent.top
+    margin-top: 2
+    margin-right: 4
+    size: 62 14
+    text-align: topRight
+
+  MkLabel
+    id: total
+    anchors.right: ends.left
+    anchors.top: parent.top
+    margin-top: 2
+    margin-right: 8
+    size: 92 14
+    text-align: topRight
+
+  MkLabel
+    id: price
+    anchors.right: total.left
+    anchors.top: parent.top
+    margin-top: 2
+    margin-right: 8
+    size: 84 14
+    text-align: topRight
+
+  MkLabel
+    id: amount
+    anchors.right: price.left
+    anchors.top: parent.top
+    margin-top: 2
+    margin-right: 8
+    size: 54 14
+    text-align: topRight
+
+  MkLabel
+    id: kind
+    anchors.right: amount.left
+    anchors.top: parent.top
+    margin-top: 2
+    margin-right: 8
+    size: 64 14
+    text-align: topLeft
+
+  MkLabel
+    id: who
+    anchors.left: parent.left
+    anchors.right: kind.left
+    anchors.top: parent.top
+    margin-top: 2
+    margin-left: 5
+    margin-right: 6
+    height: 14
+
+  MkLabel
+    id: bonus
+    anchors.left: who.left
+    anchors.right: parent.right
+    anchors.top: who.bottom
+    margin-right: 6
+    height: 14
+    color: #8fd97f
+
+MkHead < MkLabel
+  color: #dfdfdf
+
+MkHeads < UIWidget
+  height: 18
+  focusable: false
+  image-source: /images/ui/2pixel-up-frame-borderimage
+  image-border: 2
+
+  MkHead
+    id: ends
+    anchors.right: parent.right
+    anchors.top: parent.top
+    margin-top: 3
+    margin-right: 19
+    size: 62 14
+    text-align: topRight
+    text: Ends At
+
+  MkHead
+    id: total
+    anchors.right: ends.left
+    anchors.top: parent.top
+    margin-top: 3
+    margin-right: 8
+    size: 92 14
+    text-align: topRight
+    text: Total Price
+
+  MkHead
+    id: price
+    anchors.right: total.left
+    anchors.top: parent.top
+    margin-top: 3
+    margin-right: 8
+    size: 84 14
+    text-align: topRight
+    text: Piece Price
+
+  MkHead
+    id: amount
+    anchors.right: price.left
+    anchors.top: parent.top
+    margin-top: 3
+    margin-right: 8
+    size: 54 14
+    text-align: topRight
+    text: Amount
+
+  MkHead
+    id: kind
+    anchors.right: amount.left
+    anchors.top: parent.top
+    margin-top: 3
+    margin-right: 8
+    size: 64 14
+    text-align: topLeft
+
+  MkHead
+    id: who
+    anchors.left: parent.left
+    anchors.right: kind.left
+    anchors.top: parent.top
+    margin-top: 3
+    margin-left: 8
+    height: 14
+    text: Name
+
+// One fact, or one number, on the Details page.
+MkFact < UIWidget
+  height: 18
+  focusable: false
+  background-color: #414141
+  anchors.left: parent.left
+  anchors.right: parent.right
+  anchors.top: parent.top
+
+  MkLabel
+    id: word
+    anchors.left: parent.left
+    anchors.top: parent.top
+    margin: 2 0 0 6
+    size: 116 14
+
+  MkLabel
+    id: text
+    anchors.left: word.right
+    anchors.right: parent.right
+    anchors.top: word.top
+    margin-right: 5
+    height: 14
+    color: #dfdfdf
+
+// One line in My Offers and History.
+MkMine < UIWidget
+  background-color: #414141
+  height: 38
+  focusable: false
+  anchors.left: parent.left
+  anchors.right: parent.right
+  anchors.top: parent.top
+
+  MkItem
+    id: item
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 6
+
+  MkStrong
+    id: name
+    anchors.left: item.right
+    anchors.right: price.left
+    anchors.top: parent.top
+    margin: 5 6 0 9
+    height: 15
+
+  MkLabel
+    id: note
+    anchors.left: name.left
+    anchors.right: name.right
+    anchors.top: name.bottom
+    height: 14
+
+  MkButton
+    id: button
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
+    size: 82 22
+
+  MkLabel
+    id: when
+    anchors.right: button.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 10
+    size: 92 14
+    text-align: topRight
+
+  MkStrong
+    id: price
+    anchors.right: when.left
+    anchors.top: parent.top
+    margin-top: 5
+    margin-right: 10
+    size: 150 15
+    text-align: topRight
+    color: #f0c674
+
+  MkLabel
+    id: each
+    anchors.right: price.right
+    anchors.top: price.bottom
+    size: 150 14
+    text-align: topRight
+
+// A list with a scroll bar of its own.
+MkList < MkPanel
+  UIWidget
+    id: rows
+    anchors.fill: parent
+    margin: 3
+    margin-right: 15
+    focusable: false
+    clipping: true
+
+  VerticalScrollBar
+    id: bar
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    anchors.right: parent.right
+    margin: 1
+    minimum: 0
+    maximum: 0
+    step: 1
+
+  MkLabel
+    id: empty
+    anchors.fill: rows
+    margin: 8
+    text-align: center
+    text-wrap: true
+    color: #a8a8a8
+
 MarketWindow < MainWindow
   id: marketWindow
   !text: tr('Market')
-  size: 700 530
+  size: 880 620
+  @onEscape: modules.game_market.close()
 
-  @onEscape: Market.close()
-
-  // Main Panel Window
-
-  MarketTabBar
-    id: mainTabBar
-    width: 164
-    height: 25
+  // ------------------------------------------------------------ Offers
+  Panel
+    id: pageMarket
     anchors.top: parent.top
     anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: status.top
+    margin-bottom: 5
+    auto-focus: none
 
+    Panel
+      id: left
+      anchors.top: parent.top
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      width: 252
+      auto-focus: none
+
+      UIScrollArea
+        id: stars
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 36
+        vertical-scrollbar: starBar
+        auto-focus: none
+        layout:
+          type: grid
+          cell-size: 36 36
+          cell-spacing: 7
+          flow: true
+
+      VerticalScrollBar
+        id: starBar
+        anchors.top: stars.top
+        anchors.bottom: stars.bottom
+        anchors.right: parent.right
+        minimum: 0
+        maximum: 0
+        step: 43
+        visible: false
+
+      ComboBox
+        id: category
+        anchors.top: stars.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        margin-top: 6
+        height: 22
+
+      MkFilter
+        id: onlyLevel
+        anchors.top: category.bottom
+        margin-top: 4
+        anchors.left: parent.left
+        width: 48
+        !text: tr('Level')
+        !tooltip: tr('Only what your level can use.')
+
+      MkFilter
+        id: onlyVoc
+        anchors.top: onlyLevel.top
+        anchors.left: onlyLevel.right
+        margin-left: 3
+        width: 44
+        !text: tr('Voc.')
+        !tooltip: tr('Only what your vocation can use.')
+
+      MkFilter
+        id: onlyMine
+        anchors.top: onlyLevel.top
+        anchors.left: onlyVoc.right
+        margin-left: 3
+        width: 68
+        !text: tr('My Items')
+        !tooltip: tr('Only what you can sell now, from your Supply Stash, depot and inbox.')
+
+      MkFilter
+        id: onlyCraftable
+        anchors.top: onlyLevel.top
+        anchors.left: onlyMine.right
+        margin-left: 3
+        anchors.right: parent.right
+        !text: tr('Craftable')
+        !tooltip: tr('Only gear you can take to the Forge. Two of the same make one with bonuses.')
+
+      MkList
+        id: items
+        anchors.top: onlyLevel.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: card.top
+        margin-top: 5
+        margin-bottom: 5
+
+      Panel
+        id: card
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: search.top
+        margin-bottom: 5
+        height: 46
+        focusable: false
+
+        MkSlot
+          id: slot
+          anchors.left: parent.left
+          anchors.top: parent.top
+          margin-top: 5
+          focusable: false
+          phantom: true
+
+          MkItem
+            id: item
+            anchors.centerIn: parent
+
+        UIButton
+          id: star
+          anchors.top: parent.top
+          anchors.right: parent.right
+          size: 18 18
+          image-size: 16 16
+          image-offset: 1 1
+          focusable: false
+          change-cursor-image: true
+          cursor: pointer
+          !tooltip: tr('Keep this item at the top.')
+
+        MkLabel
+          id: name
+          color: #ffffff
+          anchors.left: slot.right
+          anchors.right: star.left
+          anchors.top: parent.top
+          margin-top: 2
+          margin-left: 7
+          height: 14
+
+        MkLabel
+          id: have
+          anchors.left: name.left
+          anchors.right: parent.right
+          anchors.top: name.bottom
+          margin-top: 1
+          height: 14
+
+        MkLabel
+          id: prices
+          anchors.left: name.left
+          anchors.right: parent.right
+          anchors.top: have.bottom
+          margin-top: 1
+          height: 14
+
+      MkButton
+        id: clear
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        size: 22 22
+        text: X
+        !tooltip: tr('Clear the search and the filters.')
+
+      MkEdit
+        id: search
+        anchors.left: parent.left
+        anchors.right: clear.left
+        anchors.bottom: parent.bottom
+        margin-right: 3
+
+      MkLabel
+        id: searchHint
+        anchors.left: search.left
+        anchors.verticalCenter: search.verticalCenter
+        margin-left: 7
+        size: 180 14
+        color: #808080
+        !text: tr('Type to search')
+
+    Panel
+      id: right
+      anchors.top: parent.top
+      anchors.left: left.right
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin-left: 10
+      auto-focus: none
+
+      MkStrong
+        id: sellsTitle
+        anchors.top: parent.top
+        anchors.left: parent.left
+        margin-top: 4
+        margin-left: 2
+        size: 90 14
+        !text: tr('Sell Offers')
+
+      Panel
+        id: kinds
+        anchors.top: parent.top
+        anchors.left: sellsTitle.right
+        anchors.right: parent.right
+        height: 20
+        focusable: false
+
+      MkHeads
+        id: sellsHeads
+        anchors.top: kinds.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        margin-top: 2
+
+      MkList
+        id: sells
+        anchors.top: sellsHeads.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 90
+
+      MkButton
+        id: buyButton
+        anchors.top: sells.bottom
+        anchors.right: parent.right
+        margin-top: 4
+        !text: tr('Accept')
+
+      MkLabel
+        id: buyLabel
+        anchors.left: parent.left
+        anchors.top: buyButton.top
+        margin-top: 4
+        margin-left: 2
+        size: 50 14
+        !text: tr('Amount:')
+
+      MkSlider
+        id: buySlider
+        anchors.left: buyLabel.right
+        anchors.top: buyButton.top
+        margin-top: 5
+        width: 170
+
+      MkEdit
+        id: buyAmount
+        anchors.left: buySlider.right
+        anchors.top: buyButton.top
+        margin-left: 6
+        size: 56 21
+
+      MkLabel
+        id: buyText
+        anchors.left: buyAmount.right
+        anchors.right: buyButton.left
+        anchors.top: buyButton.top
+        margin-top: 4
+        margin-left: 10
+        margin-right: 6
+        height: 14
+
+      MkStrong
+        id: buysTitle
+        anchors.top: buyButton.bottom
+        anchors.left: parent.left
+        margin-top: 6
+        margin-left: 2
+        size: 130 14
+        !text: tr('Buy Offers')
+
+      MkHeads
+        id: buysHeads
+        anchors.top: buysTitle.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        margin-top: 2
+
+      MkList
+        id: buys
+        anchors.top: buysHeads.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 90
+
+      MkButton
+        id: sellButton
+        anchors.top: buys.bottom
+        anchors.right: parent.right
+        margin-top: 4
+        !text: tr('Accept')
+
+      MkLabel
+        id: sellLabel
+        anchors.left: parent.left
+        anchors.top: sellButton.top
+        margin-top: 4
+        margin-left: 2
+        size: 50 14
+        !text: tr('Amount:')
+
+      MkSlider
+        id: sellSlider
+        anchors.left: sellLabel.right
+        anchors.top: sellButton.top
+        margin-top: 5
+        width: 170
+
+      MkEdit
+        id: sellAmount
+        anchors.left: sellSlider.right
+        anchors.top: sellButton.top
+        margin-left: 6
+        size: 56 21
+
+      MkLabel
+        id: sellText
+        anchors.left: sellAmount.right
+        anchors.right: sellButton.left
+        anchors.top: sellButton.top
+        margin-top: 4
+        margin-left: 10
+        margin-right: 6
+        height: 14
+
+      MkPanel
+        id: offer
+        focusable: true
+        auto-focus: none
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 80
+
+        MkStrong
+          id: title
+          anchors.top: parent.top
+          anchors.left: parent.left
+          margin: 8 0 0 8
+          size: 80 14
+          !text: tr('Create Offer')
+
+        MkCheck
+          id: modeSell
+          anchors.top: parent.top
+          anchors.left: title.right
+          margin-top: 8
+          margin-left: 6
+          width: 48
+          !text: tr('Sell')
+
+        MkCheck
+          id: modeBuy
+          anchors.top: modeSell.top
+          anchors.left: modeSell.right
+          margin-left: 6
+          width: 48
+          !text: tr('Buy')
+
+        ComboBox
+          id: offerKind
+          anchors.top: parent.top
+          anchors.left: modeBuy.right
+          margin-top: 5
+          margin-left: 8
+          size: 176 20
+
+        MkCheck
+          id: hidden
+          anchors.top: modeSell.top
+          anchors.right: parent.right
+          margin-right: 8
+          width: 88
+          !text: tr('Anonymous')
+          !tooltip: tr('Other players do not see your name on this offer.')
+
+        MkLabel
+          id: priceLabel
+          anchors.top: title.bottom
+          anchors.left: parent.left
+          margin: 12 0 0 8
+          size: 70 14
+          !text: tr('Piece Price:')
+
+        MkEdit
+          id: offerPrice
+          anchors.verticalCenter: priceLabel.verticalCenter
+          anchors.left: priceLabel.right
+          size: 84 21
+          !tooltip: tr('You can write 5k or 2kk.')
+
+        MkLabel
+          id: amountLabel
+          anchors.verticalCenter: priceLabel.verticalCenter
+          anchors.left: offerPrice.right
+          margin-left: 10
+          size: 50 14
+          !text: tr('Amount:')
+
+        MkButton
+          id: create
+          anchors.right: parent.right
+          anchors.verticalCenter: priceLabel.verticalCenter
+          margin-right: 6
+          !text: tr('Create')
+
+        MkEdit
+          id: offerAmount
+          anchors.verticalCenter: priceLabel.verticalCenter
+          anchors.right: create.left
+          margin-right: 8
+          size: 56 21
+
+        MkSlider
+          id: offerSlider
+          anchors.verticalCenter: priceLabel.verticalCenter
+          anchors.left: amountLabel.right
+          anchors.right: offerAmount.left
+          margin-right: 6
+
+        MkLabel
+          id: help
+          anchors.left: priceLabel.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          margin-right: 8
+          margin-bottom: 7
+          height: 14
+
+  // ------------------------------------------------------------ Details
   Panel
-    id: mainTabContent
-    anchors.top: prev.bottom
+    id: pageDetails
+    anchors.fill: pageMarket
+    focusable: false
+    visible: false
+
+    MkSlot
+      id: detailSlot
+      anchors.top: parent.top
+      anchors.left: parent.left
+      focusable: false
+
+      MkItem
+        id: detailItem
+        anchors.centerIn: parent
+
+    MkLabel
+      id: detailName
+      anchors.left: detailSlot.right
+      anchors.right: parent.right
+      anchors.verticalCenter: detailSlot.verticalCenter
+      margin-left: 8
+      height: 14
+      color: #ffffff
+
+    MkStrong
+      id: factsTitle
+      anchors.top: detailSlot.bottom
+      anchors.left: parent.left
+      margin-top: 10
+      margin-left: 2
+      size: 200 14
+      !text: tr('Details')
+
+    MkList
+      id: facts
+      anchors.top: factsTitle.bottom
+      anchors.left: parent.left
+      anchors.right: parent.horizontalCenter
+      anchors.bottom: parent.bottom
+      margin-top: 3
+      margin-right: 5
+
+    MkStrong
+      id: numbersTitle
+      anchors.top: factsTitle.top
+      anchors.left: parent.horizontalCenter
+      margin-left: 7
+      size: 200 14
+      !text: tr('Statistics')
+
+    MkList
+      id: numbers
+      anchors.top: numbersTitle.bottom
+      anchors.left: parent.horizontalCenter
+      anchors.right: parent.right
+      margin-top: 3
+      margin-left: 5
+      height: 114
+
+    MkStrong
+      id: soldTitle
+      anchors.top: numbers.bottom
+      anchors.left: numbersTitle.left
+      margin-top: 8
+      size: 200 14
+      !text: tr('Last Sales')
+
+    MkList
+      id: sold
+      anchors.top: soldTitle.bottom
+      anchors.left: numbers.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin-top: 3
+
+  // ------------------------------------------------------------ My Offers
+  Panel
+    id: pageMine
+    anchors.fill: pageMarket
+    focusable: false
+    visible: false
+
+    MkButton
+      id: subOffers
+      anchors.top: parent.top
+      anchors.left: parent.left
+      width: 110
+      !text: tr('Current Offers')
+
+    MkButton
+      id: subHistory
+      anchors.top: parent.top
+      anchors.left: subOffers.right
+      margin-left: 4
+      width: 100
+      !text: tr('Offer History')
+
+    MkList
+      id: mine
+      anchors.top: subOffers.bottom
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin-top: 5
+
+  // ------------------------------------------------------------ under every page
+  HorizontalSeparator
+    id: line
     anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: closeButton.top
+    margin-bottom: 7
+
+  MkLabel
+    id: status
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: line.top
+    margin-left: 2
+    margin-bottom: 3
+    height: 14
+
+  // Like the balance in Tibia: a dark field, the number to the right, the coin last.
+  UIWidget
+    id: goldBox
+    anchors.left: parent.left
+    anchors.verticalCenter: closeButton.verticalCenter
+    size: 116 20
+    !tooltip: tr('Your bank balance. The Market pays from the bank and to the bank.')
+    background-color: #242424
+    border-width: 1
+    border-color: #1a1a1a
+    focusable: false
+
+    UIWidget
+      id: goldIcon
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-right: 5
+      size: 9 9
+      phantom: true
+
+    MkLabel
+      id: gold
+      anchors.left: parent.left
+      anchors.right: goldIcon.left
+      anchors.verticalCenter: parent.verticalCenter
+      margin-right: 5
+      height: 14
+      text-align: topRight
+
+  UIWidget
+    id: coinsBox
+    anchors.left: goldBox.right
+    margin-left: 6
+    anchors.verticalCenter: closeButton.verticalCenter
+    size: 90 20
+    !tooltip: tr('Your BP Coins.')
+    background-color: #242424
+    border-width: 1
+    border-color: #1a1a1a
+    focusable: false
+
+    MkItem
+      id: coinIcon
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-right: 4
+      size: 18 18
+
+    MkLabel
+      id: coins
+      anchors.left: parent.left
+      anchors.right: coinIcon.left
+      anchors.verticalCenter: parent.verticalCenter
+      margin-right: 5
+      height: 14
+      text-align: topRight
+
+  MkButton
+    id: closeButton
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    padding: 3
-    border-width: 1
-    border-color: #000000
-    margin-bottom: 20
-
-  Label
-    id: balanceLabel
-    !text: tr('Balance') .. ':'
-    font: verdana-11px-rounded
-    text-offset: 0 2
-    anchors.top: parent.top
-    anchors.right: parent.right
-
-  Button
-    id: closeButton
+    margin-right: 0
+    width: 64
     !text: tr('Close')
-    anchors.top: mainTabContent.bottom
-    anchors.horizontalCenter: mainTabContent.horizontalCenter
-    margin-top: 5
-    width: 110
-    @onClick: Market.close()
+    @onClick: modules.game_market.close()
 
-  Button
-    id: refreshOffersButton
-    !text: tr('Refresh Offers')
-    anchors.top: mainTabContent.bottom
-    anchors.right: mainTabContent.right
-    margin-top: 5
-    width: 110
-    @onClick: Market.refreshOffers()
+  MkButton
+    id: tabMine
+    anchors.right: closeButton.left
+    anchors.bottom: parent.bottom
+    margin-right: 14
+    width: 96
+    !text: tr('My Offers')
 
-  Button
-    id: resetButton
-    !text: tr('Reset Market')
-    !tooltip: tr('Reset selection, filters & search')
-    anchors.top: mainTabContent.bottom
-    anchors.left: mainTabContent.left
-    margin-top: 5
-    width: 110
-    @onClick: Market.reset()
+  MkButton
+    id: tabDetails
+    anchors.right: tabMine.left
+    anchors.bottom: parent.bottom
+    margin-right: 4
+    width: 72
+    !text: tr('Details')
+
+  MkButton
+    id: tabMarket
+    anchors.right: tabDetails.left
+    anchors.bottom: parent.bottom
+    margin-right: 4
+    width: 72
+    !text: tr('Offers')
+
+  MkButton
+    id: offerToggle
+    anchors.right: tabMarket.left
+    anchors.bottom: parent.bottom
+    margin-right: 14
+    width: 96
+    !text: tr('Create Offer')
+    visible: false

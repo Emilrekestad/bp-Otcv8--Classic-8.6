@@ -28,7 +28,6 @@ buyOptions = nil
 buyWithBackpack = nil
 ignoreEquipped = nil
 showAllItems = nil
-sellAllButton = nil
 playerFreeCapacity = 0
 playerMoney = 0
 tradeItems = {}
@@ -61,7 +60,6 @@ function init()
   buyWithBackpack = npcWindow:recursiveGetChildById('buyWithBackpack')
   ignoreEquipped = npcWindow:recursiveGetChildById('ignoreEquipped')
   showAllItems = npcWindow:recursiveGetChildById('showAllItems')
-  sellAllButton = npcWindow:recursiveGetChildById('sellAllButton')
   buyTab = npcWindow:recursiveGetChildById('buyTab')
   sellTab = npcWindow:recursiveGetChildById('sellTab')
 
@@ -103,8 +101,109 @@ end
 
 
 
+-- Room for the trade: in a low game window the equipment leaves none, so the trade
+-- opens in the side panel with the most room. Where no panel has enough, the windows
+-- beside it are folded, last one first, until the goods can be seen. Both are put
+-- back when the trade closes.
+local ROOM_WANTED = 340
+local folded = {}
+local home, away
+
+local function roomIn(panel)
+  local room = panel:getHeight() - panel:getPaddingTop() - panel:getPaddingBottom()
+  for _, child in ipairs(panel:getChildren()) do
+    if child ~= npcWindow and child:isExplicitlyVisible() then
+      room = room - child:getHeight()
+    end
+  end
+  return room
+end
+
+local function canFold(child)
+  return child ~= npcWindow and child:isExplicitlyVisible() and child.minimize and not child:isOn()
+    and child:isResizeable() and child:getMinimumHeight() > 0
+end
+
+-- The room there would be with every window folded to its title.
+local TITLE_HEIGHT = 24
+local function roomFolded(panel)
+  local room = roomIn(panel)
+  for _, child in ipairs(panel:getChildren()) do
+    if canFold(child) then
+      room = room + math.max(0, child:getHeight() - TITLE_HEIGHT)
+    end
+  end
+  return room
+end
+
+local function bestPanel(current, measure)
+  local best, most = current, measure(current)
+  local root = modules.game_interface.getRootPanel()
+  for _, id in ipairs({ 'gameRightPanels', 'gameLeftPanels' }) do
+    local panels = root:getChildById(id)
+    for _, panel in ipairs(panels and panels:isVisible() and panels:getChildren() or {}) do
+      if panel:getClassName() == 'UIMiniWindowContainer' and panel:isVisible() and measure(panel) > most then
+        best, most = panel, measure(panel)
+      end
+    end
+  end
+  return best, most
+end
+
+local function makeRoom()
+  local parent = npcWindow:getParent()
+  if npcWindow:isExplicitlyVisible() or npcWindow:isOn() then return end
+  if not parent or parent:getClassName() ~= 'UIMiniWindowContainer' then return end
+
+  if roomIn(parent) < ROOM_WANTED then
+    -- A panel with room as it is comes first, then the one that has most when folded.
+    local panel, room = bestPanel(parent, roomIn)
+    if room < ROOM_WANTED then
+      panel = bestPanel(parent, roomFolded)
+    end
+    if panel ~= parent then
+      home, away = parent, panel
+      npcWindow:setParent(panel, true)
+      parent = panel
+    end
+  end
+
+  local children = parent:getChildren()
+  local room = roomIn(parent)
+  for i = #children, 1, -1 do
+    if room >= ROOM_WANTED then break end
+    local child = children[i]
+    if canFold(child) then
+      local before = child:getHeight()
+      child:minimize(true)
+      room = room + before - child:getHeight()
+      table.insert(folded, child)
+    end
+  end
+
+  npcWindow:setHeight(math.max(npcWindow:getMinimumHeight(), math.min(430, room)))
+end
+
+local function giveRoomBack()
+  local windows = folded
+  folded = {}
+  for _, window in ipairs(windows) do
+    if not window:isDestroyed() and window:isOn() then
+      window:maximize(true)
+    end
+  end
+
+  -- Only when the player has not moved the trade somewhere else in the meantime.
+  if home and not home:isDestroyed() and home:getParent() and npcWindow:getParent() == away then
+    npcWindow:setParent(home, true)
+  end
+  home, away = nil, nil
+end
+
 function show()
   if g_game.isOnline() then
+    makeRoom()
+
     if #tradeItems[BUY] > 0 then
       radioTabs:selectWidget(buyTab)
     else
@@ -120,6 +219,7 @@ end
 function hide()
 
   npcWindow:hide()
+  giveRoomBack()
 
   local layout = itemsPanel:getLayout()
   layout:disableUpdates()
@@ -148,8 +248,9 @@ function onItemBoxChecked(widget)
     refreshItem(item)
     tradeButton:enable()
 
+    -- Selling starts at one; the player drags to the amount to sell.
     if getCurrentTradeType() == SELL then
-      quantityScroll:setValue(quantityScroll:getMaximum())
+      quantityScroll:setValue(1)
     end
   end
 end
@@ -169,7 +270,6 @@ function onTradeTypeChange(radioTabs, selected, deselected)
   buyWithBackpack:setVisible(currentTradeType == BUY)
   ignoreEquipped:setVisible(currentTradeType == SELL)
   showAllItems:setVisible(currentTradeType == SELL)
-  sellAllButton:setVisible(currentTradeType == SELL)
   -- Buying has one option, selling has two: size the box to what it holds.
   buyOptions:setHeight(currentTradeType == BUY and 20 or 35)
   
@@ -178,11 +278,15 @@ function onTradeTypeChange(radioTabs, selected, deselected)
 end
 
 function onTradeClick()
-  removeEvent(sellAllWithDelayEvent)
   if getCurrentTradeType() == BUY then
     g_game.buyItem(selectedItem.ptr, quantityScroll:getValue(), false, buyWithBackpack:isChecked())
   else
-    g_game.sellItem(selectedItem.ptr, quantityScroll:getValue(), ignoreEquipped:isChecked())
+    local amount = quantityScroll:getValue()
+    -- Worn items are only sold when the bags do not hold enough.
+    local keepWorn = ignoreEquipped:isChecked() or amount <= getCarriedQuantity(selectedItem.ptr)
+    g_game.sellItem(selectedItem.ptr, amount, keepWorn)
+    -- Back to one, so a second click does not sell the same amount again.
+    quantityScroll:setValue(1)
   end
 end
 
@@ -277,19 +381,26 @@ function getItemPrice(item, single)
   return item.price*amount
 end
 
-function getSellQuantity(item)
+-- How many the player holds in containers, not counting what is worn.
+function getCarriedQuantity(item)
   if not item or not playerItems[item:getId()] then return 0 end
-  local removeAmount = 0
-  if ignoreEquipped:isChecked() then
-    local localPlayer = g_game.getLocalPlayer()
-    for i=1,LAST_INVENTORY do
-      local inventoryItem = localPlayer:getInventoryItem(i)
-      if inventoryItem and inventoryItem:getId() == item:getId() then
-        removeAmount = removeAmount + inventoryItem:getCount()
-      end
+  local worn = 0
+  local localPlayer = g_game.getLocalPlayer()
+  for i=1,LAST_INVENTORY do
+    local inventoryItem = localPlayer:getInventoryItem(i)
+    if inventoryItem and inventoryItem:getId() == item:getId() then
+      worn = worn + inventoryItem:getCount()
     end
   end
-  return playerItems[item:getId()] - removeAmount
+  return playerItems[item:getId()] - worn
+end
+
+function getSellQuantity(item)
+  if not item or not playerItems[item:getId()] then return 0 end
+  if ignoreEquipped:isChecked() then
+    return getCarriedQuantity(item)
+  end
+  return playerItems[item:getId()]
 end
 
 function canTradeItem(item)
@@ -364,8 +475,6 @@ end
 function refreshPlayerGoods()
   if not initialized then return end
 
-  checkSellAllTooltip()
-  
   moneyLabel:setText(formatCurrency(playerMoney))
 
   local currentTradeType = getCurrentTradeType()
@@ -494,31 +603,6 @@ function getTradeItemData(id, type)
   return false
 end
 
-function checkSellAllTooltip()
-
-  local total = 0
-  local info = ''
-  local first = true
-
-  for key, amount in pairs(playerItems) do
-    local data = getTradeItemData(key, SELL)
-    if data then
-      amount = getSellQuantity(data.ptr)
-      if amount > 0 then
-        if data and amount > 0 then
-          info = info..(not first and "\n" or "")..
-                 amount.." "..
-                 data.name.." ("..
-                 comma_value(data.price*amount).." gold)"
-
-          total = total+(data.price*amount)
-          if first then first = false end
-        end
-      end
-    end
-  end
-end
-
 function formatCurrency(amount)
   if CURRENCY_DECIMAL then
     return comma_value(string.format("%.02f", amount/100.0))
@@ -532,83 +616,4 @@ function getMaxAmount()
     return 10000
   end
   return 100
-end
-
--- What "Sell all" would sell: every offer the NPC buys that the player holds
--- in containers. Worn items are never counted, whatever the checkbox says.
-function getSellAllList()
-  local list, total = {}, 0
-  local worn = {}
-  local localPlayer = g_game.getLocalPlayer()
-  for i = 1, LAST_INVENTORY do
-    local inventoryItem = localPlayer:getInventoryItem(i)
-    if inventoryItem then
-      worn[inventoryItem:getId()] = (worn[inventoryItem:getId()] or 0) + inventoryItem:getCount()
-    end
-  end
-  for _, entry in ipairs(tradeItems[SELL] or {}) do
-    local id = entry.ptr:getId()
-    local amount = (playerItems[id] or 0) - (worn[id] or 0)
-    if amount > 0 then
-      table.insert(list, { ptr = entry.ptr, amount = amount, name = entry.name, price = entry.price })
-      total = total + entry.price * amount
-    end
-  end
-  return list, total
-end
-
-function onSellAllClick()
-  local list, total = getSellAllList()
-  if #list == 0 then
-    displayInfoBox(tr('Sell all'), tr('You have nothing this NPC buys. Items you are wearing are never sold.'))
-    return
-  end
-  local count = 0
-  for _, entry in ipairs(list) do count = count + entry.amount end
-  local box
-  local function doSell()
-    if box then box:destroy() box = nil end
-    for _, entry in ipairs(list) do
-      local left = entry.amount
-      while left > 0 do
-        local chunk = math.min(left, getMaxAmount())
-        g_game.sellItem(entry.ptr, chunk, true)
-        left = left - chunk
-      end
-    end
-  end
-  local function cancel() if box then box:destroy() box = nil end end
-  box = displayGeneralBox(tr('Sell all'),
-    tr('Sell %d items for %s gold? Items you are wearing are not sold.', count, formatCurrency(total)),
-    { { text = tr('Yes'), callback = doSell }, { text = tr('No'), callback = cancel }, anchor = AnchorHorizontalCenter },
-    doSell, cancel)
-end
-
-function sellAll(delayed, exceptions)
-  -- backward support
-  if type(delayed) == "table" then
-    exceptions = delayed
-    delayed = false
-  end
-  exceptions = exceptions or {}
-  local queue = {}
-  for _,entry in ipairs(tradeItems[SELL]) do
-    local id = entry.ptr:getId()
-    if not table.find(exceptions, id) then
-      local sellQuantity = getSellQuantity(entry.ptr)
-      while sellQuantity > 0 do
-        local maxAmount = math.min(sellQuantity, getMaxAmount())
-        if delayed then
-          g_game.sellItem(entry.ptr, maxAmount, ignoreEquipped:isChecked())
-          sellAllWithDelayEvent = scheduleEvent(function() sellAll(true) end, 1100)
-          return
-        end
-        table.insert(queue, {entry.ptr, maxAmount, ignoreEquipped:isChecked()})
-        sellQuantity = sellQuantity - maxAmount
-      end
-    end
-  end
-  for _, entry in ipairs(queue) do
-    g_game.sellItem(entry[1], entry[2], entry[3])
-  end
 end

@@ -1,9 +1,8 @@
 Module
   name: game_market
-  description: Global item market system
-  author: BeniS
-  website: https://github.com/edubart/otclient
+  description: The Market window
+  author: BackpackOT
   sandboxed: true
-  scripts: [ offerstatistic, marketoffer, marketprotocol, market ]
+  scripts: [ market ]
   @onLoad: init()
   @onUnload: terminate()

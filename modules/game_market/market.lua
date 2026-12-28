@@ -1,1713 +1,1308 @@
-Market = {}
-local protocol = runinsandbox("marketprotocol")
-marketWindow = nil
-mainTabBar = nil
-displaysTabBar = nil
-offersTabBar = nil
-selectionTabBar = nil
-marketOffersPanel = nil
-browsePanel = nil
-overviewPanel = nil
-itemOffersPanel = nil
-itemDetailsPanel = nil
-itemStatsPanel = nil
-myOffersPanel = nil
-currentOffersPanel = nil
-myCurrentOffersTab = nil
-myOfferHistoryTab = nil
-offerHistoryPanel = nil
-itemsPanel = nil
-selectedOffer = {}
-selectedMyOffer = {}
-nameLabel = nil
-feeLabel = nil
-balanceLabel = nil
-totalPriceEdit = nil
-piecePriceEdit = nil
-amountEdit = nil
-searchEdit = nil
-radioItemSet = nil
-selectedItem = nil
-offerTypeList = nil
-categoryList = nil
-subCategoryList = nil
-slotFilterList = nil
-createOfferButton = nil
-buyButton = nil
-sellButton = nil
-anonymous = nil
-filterButtons = {}
-buyOfferTable = nil
-sellOfferTable = nil
-detailsTable = nil
-buyStatsTable = nil
-sellStatsTable = nil
-buyCancelButton = nil
-sellCancelButton = nil
-buyMyOfferTable = nil
-sellMyOfferTable = nil
-myOfferHistoryTabel = nil
-offerExhaust = {}
-marketOffers = {}
-marketItems = {}
-marketItemNames = {}
-information = {}
-currentItems = {}
-lastCreatedOffer = 0
-fee = 0
-averagePrice = 0
-tibiaCoins = 0
-loaded = false
+-- The Market window. Server: tfs-source/data/scripts/network/market/
+-- market_window.lua, JSON over extended opcode 179. The server owns every rule
+-- and price; this file only shows what it sends and asks for things.
+--
+-- From the server (long messages come in parts: "#2/7#<text>"):
+--   cat   {v, items = {{id, name, category, craftable, level, vocations, byNumber}}}
+--   info  {open, gold, coins, coin, offers, max, days, level, voc,
+--          own = {{id, tier, stash, depot}}, sellsRare, rare = {{id, tier, key, {bonus}}}, stars, sum}
+--   sum   {i, rows = {{id, tier, sale, best price, amount}}}
+--   item  {i, sells, buys, facts = {{kind, text}}, shop, recent = {{price, amount, tier, time, ago}}}
+--          an offer: {id, tier, amount, price, name, seconds left, mine, {bonus}}
+--   mine  {offers = {offer + item id, sale}, history = {{id, tier, sale, amount, price, state, ago}}}
+--   done  {ok, text}
+--   close
+-- To the server: hello, open, close, item, create, accept, cancel, stars, mine.
 
-local function isItemValid(item, category, searchFilter)
-	if not item or not item.marketData then
-		return false
+local OPCODE = 179
+local LEGACY_OPCODE = 0xDB -- the packets for older clients
+local BUY, SELL = 0, 1
+local CRAFTABLE = 5
+local GREEN, RED, WHITE, GREY, GOLD, BLUE = '#8fd97f', '#ff8f7a', '#f6f1e2', '#a8a8a8', '#f0c674', '#9fd0e8'
+local MAX_PRICE = 999999999
+local CONFIRM_MS = 4000
+
+local KINDS = {
+	[0] = { name = 'Normal', color = '#f6f1e2' },
+	{ name = 'Rare', color = '#9fb86a' },
+	{ name = 'Superior', color = '#7cc3e4' },
+	{ name = 'Exalted', color = '#b98cf0' },
+	{ name = 'Prime', color = '#f2554b' },
+	{ name = 'Craftable', color = '#e8b964' },
+}
+local KIND_ORDER = { 0, 5, 1, 2, 3, 4 }
+
+local CATEGORIES = {
+	{ 'Backpack Coins', 23 }, { 'Creature Products', 24 }, { 'Gems and Ore', 15 }, { 'Potions', 10 }, { 'Runes', 12 },
+	{ 'Food', 6 }, { 'Tools', 14 }, { 'Ammunition', 16 }, { 'Helmets', 7 }, { 'Armors', 1 }, { 'Legs', 8 },
+	{ 'Boots', 3 }, { 'Shields', 13 }, { 'Amulets', 2 }, { 'Rings', 11 }, { 'Swords', 20 }, { 'Axes', 17 },
+	{ 'Clubs', 18 }, { 'Distance Weapons', 19 }, { 'Wands and Rods', 21 }, { 'Fist Weapons', 25 },
+	{ 'Containers', 4 }, { 'Other', 9 },
+}
+
+-- The kinds of facts the server sends (MarketItemDescription in gamelib).
+local FACTS = {
+	[1] = 'Armor', [2] = 'Attack', [3] = 'Holds', [4] = 'Defense', [6] = 'Lasts', [7] = 'Damage', [8] = 'Level',
+	[9] = 'Magic level', [10] = 'For', [11] = 'Spell', [12] = '', [13] = 'Charges', [15] = 'Weight', [16] = 'Imbuing',
+	[5] = '',
+}
+
+local window
+local page = 'market'
+local catalog, catalogById, catalogVersion = {}, {}, nil
+local info = {}
+local owned = {} -- item id -> { tier -> { stash, depot }, total = }
+local summary = {} -- item id -> rows
+local stars = {}
+local chosen -- item id
+local detail -- the last "item" message for it
+local kind -- which kind is shown: nil = all, or a tier
+local sellPick, buyPick -- the offers chosen in the two lists
+local mode = SELL
+local kindOptions = {}
+local parts = {}
+local lists = {}
+local waiting = false
+local confirmKey, confirmEvent, helloEvent, wanted, searchEvent, waitEvent
+local priceTouched = false
+local offerOpen = false
+local showOffers, refreshOwnOffer, refreshList, refreshCard, selectItem, refreshDetails
+local syncing = false
+
+local function child(id) return window:recursiveGetChildById(id) end
+
+local function send(action, values)
+	if not g_game.isOnline() then return end
+	local protocol = g_game.getProtocolGame()
+	if not protocol then return end
+	local data = values or {}
+	data.a = action
+	protocol:sendExtendedOpcode(OPCODE, json.encode(data))
+end
+
+-- A slider and the box beside it always say the same.
+local function setSlider(id, maximum)
+	local slider = child(id .. 'Slider')
+	maximum = math.max(1, maximum or 1)
+	syncing = true
+	slider:setRange(1, maximum)
+	slider:setStep(math.max(1, math.floor(maximum / 100)))
+	slider:setEnabled(maximum > 1)
+	slider:setValue(math.max(1, math.min(maximum, tonumber(child(id .. 'Amount'):getText()) or 1)))
+	syncing = false
+end
+
+local function bindSlider(id)
+	child(id .. 'Slider').onValueChange = function(_, value)
+		if syncing then return end
+		syncing = true
+		child(id .. 'Amount'):setText(tostring(value))
+		syncing = false
 	end
+end
 
-	category = category or MarketCategory.All
+-- ------------------------------------------------------------ words and numbers
 
-	if item.marketData.category ~= category and category ~= MarketCategory.All then
-		return false
+local SMALL = { of = true, the = true, a = true, an = true, ['and'] = true, ['in'] = true, on = true, to = true, with = true, ['for'] = true }
+
+local function title(name)
+	local first = true
+	return (name:gsub("[%a][%w']*", function(word)
+		if not first and SMALL[word] then return word end
+		first = false
+		return word:sub(1, 1):upper() .. word:sub(2)
+	end))
+end
+
+local function money(n)
+	local text = string.format('%.0f', math.floor(n or 0))
+	return (text:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', ''))
+end
+
+-- 9,250 stays, 15,364 -> 15.3k, 3,000,000 -> 3kk
+local function short(n)
+	if n < 10000 then return money(n) end
+	local value, unit = n / 1000, 'k'
+	if n >= 1000000 then value, unit = n / 1000000, 'kk' end
+	local text = value >= 100 and string.format('%d', math.floor(value)) or string.format('%.1f', math.floor(value * 10) / 10):gsub('%.0$', '')
+	return text .. unit
+end
+
+-- "5k", "1.5kk", "12,000" -> a number
+local function readNumber(text)
+	text = text:lower():gsub('[%s,]', '')
+	local digits, unit = text:match('^(%d*%.?%d*)(k*)$')
+	local value = tonumber(digits or '')
+	if not value then return nil end
+	return math.floor(value * 1000 ^ #unit + 0.5)
+end
+
+local function timeText(seconds)
+	seconds = math.max(0, seconds)
+	if seconds < 3600 then return math.max(1, math.floor(seconds / 60)) .. ' min' end
+	if seconds < 86400 then return math.floor(seconds / 3600) .. ' h' end
+	local days = math.floor(seconds / 86400 + 0.5)
+	return days .. (days == 1 and ' day' or ' days')
+end
+
+-- Shortens a line so that it ends with "..." and not in the middle of a word.
+local function fitText(label, text)
+	label:setText(text)
+	local width = label:getWidth()
+	if width <= 0 or label:getTextSize().width <= width then return end
+	while #text > 1 and label:getTextSize().width > width do
+		text = text:sub(1, #text - 1)
+		label:setText(text .. '...')
 	end
+end
 
-	local slotFilter = false
+local function setStatus(text, good)
+	local label = child('status')
+	label:setColor(good == nil and '#c8c8c8' or good and GREEN or RED)
+	fitText(label, text or '')
+end
 
-	if slotFilterList:isEnabled() then
-		slotFilter = getMarketSlotFilterId(slotFilterList:getCurrentOption().text)
-	end
+local function entryOf(id) return catalogById[id] end
+local function nameOf(id) return catalogById[id] and catalogById[id].title or 'Item ' .. id end
 
-	local marketData = item.marketData
-	local filterVocation = filterButtons[MarketFilters.Vocation]:isChecked()
-	local filterLevel = filterButtons[MarketFilters.Level]:isChecked()
-	local filterDepot = filterButtons[MarketFilters.Depot]:isChecked()
+local function countOf(id, tier)
+	local row = owned[id] and owned[id][tier]
+	return row and row[1] + row[2] or 0
+end
 
-	if slotFilter and slotFilter ~= 255 and item.thingType:getClothSlot() ~= slotFilter then
-		return false
-	end
-
-	local player = g_game.getLocalPlayer()
-
-	if filterLevel and marketData.requiredLevel and player:getLevel() < marketData.requiredLevel then
-		return false
-	end
-
-	if filterVocation and marketData.restrictVocation and marketData.restrictVocation > 0 then
-		local voc = Bit.bit(information.vocation)
-
-		if not Bit.hasBit(marketData.restrictVocation, voc) then
-			return false
+-- The best offer of one sort: the cheapest for sale, the highest wanted.
+local function bestOffer(id, sale, tier)
+	local best, amount = nil, 0
+	for _, row in ipairs(summary[id] or {}) do
+		if row[3] == sale and (tier == nil or row[2] == tier) then
+			amount = amount + row[5]
+			if not best or (sale == SELL and row[4] < best) or (sale == BUY and row[4] > best) then best = row[4] end
 		end
 	end
-
-	if filterDepot and Market.getDepotCount(item.marketData.tradeAs, getMarketItemTier(item)) <= 0 then
-		return false
-	end
-
-	if searchFilter then
-		return marketData.name:lower():find(searchFilter)
-	end
-
-	return true
+	return best, amount
 end
 
-local function clearItems()
-	currentItems = {}
+-- ------------------------------------------------------------ long lists
 
-	Market.refreshItemsWidget()
-end
-
-local function setDisplayItemTier(item, tier)
-	if item and item.setTier then
-		item:setTier(math.max(0, math.min(10, tonumber(tier) or 0)))
-	end
-end
-
-local function getDepotItemKey(itemId, tier)
-	return tostring(itemId) .. ":" .. tostring(math.max(0, math.min(10, tonumber(tier) or 0)))
-end
-
-local function getMarketItemTier(item)
-	if item and item.marketData and item.marketData.tier then
-		return math.max(0, math.min(10, tonumber(item.marketData.tier) or 0))
-	end
-	if item and item.displayItem and item.displayItem.getTier then
-		return math.max(0, math.min(10, tonumber(item.displayItem:getTier()) or 0))
-	end
-	return 0
-end
-
-local function clearOffers()
-	marketOffers[MarketAction.Buy] = {}
-	marketOffers[MarketAction.Sell] = {}
-
-	buyOfferTable:clearData()
-	sellOfferTable:clearData()
-end
-
-local function clearMyOffers()
-	marketOffers[MarketAction.Buy] = {}
-	marketOffers[MarketAction.Sell] = {}
-
-	buyMyOfferTable:clearData()
-	sellMyOfferTable:clearData()
-	myOfferHistoryTabel:clearData()
-end
-
-local function clearFilters()
-	for _, filter in pairs(filterButtons) do
-		if filter and filter:isChecked() ~= filter.default then
-			filter:setChecked(filter.default)
+-- Shows any number of rows with only as many widgets as fit in the panel.
+local function drawList(list)
+	for i, row in ipairs(list.widgets) do
+		local data = list.data[i + list.bar:getValue()]
+		row:setVisible(data ~= nil)
+		row.data = data
+		if data then
+			list.fill(row, data)
+			row:setBackgroundColor(row:isOn() and '#6a6a6a' or (i + list.bar:getValue()) % 2 == 0 and '#484848' or '#414141')
 		end
 	end
 end
 
-local function normalizeOffer(offer)
-	if offer and not offer.getId and MarketOffer then
-		MarketOffer.__index = MarketOffer
-		setmetatable(offer, MarketOffer)
+local function setList(id, data, emptyText, height)
+	local list = lists[id]
+	list.height = height or list.height
+	list.data = data
+	local fit = math.max(1, math.floor(list.panel:getHeight() / list.height))
+	for i = #list.widgets + 1, fit do
+		local row = g_ui.createWidget(list.style, list.panel)
+		list.widgets[i] = row
+		row.onClick = function(widget) if widget.data and list.click then list.click(widget.data) end end
+		if list.setup then list.setup(row) end
 	end
-	if offer and not offer.getId then
-		offer.getId = function(self) return self.id end
-		offer.getType = function(self) return self.type end
-		offer.getAmount = function(self) return self.amount end
-		offer.getPrice = function(self) return self.price end
-		offer.getPlayer = function(self) return self.player end
-		offer.getItem = function(self) return self.item end
-		offer.getState = function(self) return self.state end
-		offer.getTimeStamp = function(self) return self.id and self.id[1] end
-		offer.getCounter = function(self) return self.id and self.id[2] end
-		offer.isEqual = function(self, id) return self.id and id and self.id[1] == id[1] and self.id[2] == id[2] end
-		offer.isNull = function(self) return not self.id or table.empty(self.id) end
+	for i = #list.widgets, fit + 1, -1 do
+		list.widgets[i]:destroy()
+		list.widgets[i] = nil
 	end
-	return offer
+	for i, row in ipairs(list.widgets) do
+		row:setHeight(list.height)
+		row:setMarginTop((i - 1) * list.height)
+	end
+	local bar = list.bar
+	bar.onValueChange = nil
+	bar:setMinimum(0)
+	bar:setMaximum(math.max(0, #data - fit))
+	bar:setValue(math.min(bar:getValue(), math.max(0, #data - fit)))
+	bar.onValueChange = function() drawList(list) end
+	list.empty:setText(#data == 0 and emptyText or '')
+	drawList(list)
 end
 
-local function clearFee()
-	feeLabel:setText("")
-
-	fee = 20
+local function newList(id, style, height, fill, click, setup)
+	local widget = child(id)
+	local list = {
+		panel = widget:getChildById('rows'), bar = widget:getChildById('bar'), empty = widget:getChildById('empty'),
+		style = style, height = height, fill = fill, click = click, setup = setup, widgets = {}, data = {},
+	}
+	widget.onMouseWheel = function(_, _, direction)
+		list.bar:setValue(list.bar:getValue() + (direction == MouseWheelUp and -3 or 3))
+		return true
+	end
+	lists[id] = list
 end
 
-local function refreshTypeList()
-	offerTypeList:clearOptions()
-	offerTypeList:addOption("Buy")
+local function toTop(id) lists[id].bar:setValue(0) end
 
-	if Market.isItemSelected() and Market.getDepotCount(selectedItem.item.marketData.tradeAs, getMarketItemTier(selectedItem.item)) > 0 then
-		offerTypeList:addOption("Sell")
-	end
+-- ------------------------------------------------------------ the left side
+
+local function shownTier()
+	return child('onlyCraftable'):isChecked() and CRAFTABLE or nil
 end
 
-local function addOffer(offer, offerType)
-	offer = normalizeOffer(offer)
-	if not offer then
-		return false
+local function rightVocation(entry)
+	if entry.vocations == '' then return true end
+	local base = (info.voc or ''):match('(%a+)$') or ''
+	return entry.vocations:find(base, 1, true) ~= nil
+end
+
+local function interesting(entry)
+	return summary[entry.id] ~= nil and #summary[entry.id] > 0 or owned[entry.id] ~= nil
+end
+
+refreshList = function()
+	local text = child('search'):getText():lower():gsub('^%s+', ''):gsub('%s+$', '')
+	local option = child('category'):getCurrentOption()
+	local category = option and option.data or 0
+	local craftable, mine = child('onlyCraftable'):isChecked(), child('onlyMine'):isChecked()
+	local level, vocation = child('onlyLevel'):isChecked(), child('onlyVoc'):isChecked()
+	local tier = shownTier()
+
+	-- Names that begin with the words come first, then a word in the name, then
+	-- the rest. In each: first what somebody sells, wants or owns.
+	local groups = { {}, {}, {}, {}, {}, {} }
+	for _, entry in ipairs(catalog) do
+		local at = text == '' and 1 or entry.name:find(text, 1, true)
+		if at and (category == 0 or entry.category == category) and (not craftable or entry.craftable) and
+				(not level or entry.level <= (info.level or 0)) and (not vocation or rightVocation(entry)) and
+				(not mine or (tier and countOf(entry.id, tier) > 0 or not tier and owned[entry.id])) then
+			-- "ore" finds Iron Ore before Soul Core.
+			local match = at == 1 and 0 or (' ' .. entry.name):find(' ' .. text, 1, true) and 2 or 4
+			local group = match + (interesting(entry) and 1 or 2)
+			table.insert(groups[group], entry)
+		end
 	end
-
-	local id = offer:getId()
-	local player = offer:getPlayer()
-	local amount = offer:getAmount()
-	local price = offer:getPrice()
-	local timestamp = offer:getTimeStamp()
-	local itemName = marketItemNames[offer:getItem():getId()]
-	itemName = itemName or offer:getItem():getMarketData().name
-
-	buyOfferTable:toggleSorting(false)
-	sellOfferTable:toggleSorting(false)
-	buyMyOfferTable:toggleSorting(false)
-	sellMyOfferTable:toggleSorting(false)
-
-	if amount < 1 then
-		return false
+	local rows = {}
+	for _, group in ipairs(groups) do
+		for _, entry in ipairs(group) do rows[#rows + 1] = entry end
 	end
+	local empty = #catalog == 0 and tr('Loading...') or mine and tr('You have nothing like this to sell. Put it in your depot or your Supply Stash.') or tr('Nothing found.')
+	setList('items', rows, empty)
+end
 
-	if offerType == MarketAction.Buy then
-		if offer.warn then
-			buyOfferTable:setColumnStyle("OfferTableWarningColumn", true)
-		end
-
-		local row = nil
-
-		if offer.var == MarketRequest.MyOffers then
-			row = buyMyOfferTable:addRow({
-				{
-					text = itemName
-				},
-				{
-					text = comma_value(price * amount),
-					sortvalue = price * amount
-				},
-				{
-					text = comma_value(price),
-					sortvalue = price
-				},
-				{
-					text = amount
-				},
-				{
-					text = string.gsub(os.date("%H:%M %d/%m/%y", timestamp), " ", "  "),
-					sortvalue = timestamp
-				}
-			})
-		else
-			row = buyOfferTable:addRow({
-				{
-					text = player
-				},
-				{
-					text = amount
-				},
-				{
-					text = comma_value(price * amount),
-					sortvalue = price * amount
-				},
-				{
-					text = comma_value(price),
-					sortvalue = price
-				},
-				{
-					text = string.gsub(os.date("%H:%M %d/%m/%y", timestamp), " ", "  ")
-				}
-			})
-		end
-
-		row.ref = id
-
-		if offer.warn then
-			row:setTooltip(tr("This offer is 25%% below the average market price"))
-			buyOfferTable:setColumnStyle("OfferTableColumn", true)
-		end
+local function fillListRow(row, entry)
+	local tier = shownTier()
+	row.item:setItemId(entry.id)
+	row:setOn(entry.id == chosen)
+	fitText(row.name, entry.title)
+	local price = bestOffer(entry.id, SELL, tier)
+	local wish = bestOffer(entry.id, BUY, tier)
+	if price then
+		row.price:setText(tr('from %s', money(price)))
+		row.price:setColor('#c0c0c0')
+	elseif wish then
+		row.price:setText(tr('wanted for %s', money(wish)))
+		row.price:setColor('#c0c0c0')
 	else
-		if offer.warn then
-			sellOfferTable:setColumnStyle("OfferTableWarningColumn", true)
-		end
-
-		local row = nil
-
-		if offer.var == MarketRequest.MyOffers then
-			row = sellMyOfferTable:addRow({
-				{
-					text = itemName
-				},
-				{
-					text = comma_value(price * amount),
-					sortvalue = price * amount
-				},
-				{
-					text = comma_value(price),
-					sortvalue = price
-				},
-				{
-					text = amount
-				},
-				{
-					text = string.gsub(os.date("%H:%M %d/%m/%y", timestamp), " ", "  "),
-					sortvalue = timestamp
-				}
-			})
-		else
-			row = sellOfferTable:addRow({
-				{
-					text = player
-				},
-				{
-					text = amount
-				},
-				{
-					text = comma_value(price * amount),
-					sortvalue = price * amount
-				},
-				{
-					text = comma_value(price),
-					sortvalue = price
-				},
-				{
-					text = string.gsub(os.date("%H:%M %d/%m/%y", timestamp), " ", "  "),
-					sortvalue = timestamp
-				}
-			})
-		end
-
-		row.ref = id
-
-		if offer.warn then
-			row:setTooltip(tr("This offer is 25%% above the average market price"))
-			sellOfferTable:setColumnStyle("OfferTableColumn", true)
-		end
+		row.price:setText('-')
+		row.price:setColor('#808080')
 	end
-
-	buyOfferTable:toggleSorting(false)
-	sellOfferTable:toggleSorting(false)
-	buyOfferTable:sort()
-	sellOfferTable:sort()
-	buyMyOfferTable:toggleSorting(false)
-	sellMyOfferTable:toggleSorting(false)
-	buyMyOfferTable:sort()
-	sellMyOfferTable:sort()
-
-	return true
+	local count = tier and countOf(entry.id, tier) or owned[entry.id] and owned[entry.id].total or 0
+	row.owned:setText(count > 0 and tr('x %s', count >= 100000 and short(count) or money(count)) or '')
 end
 
-local function mergeOffer(offer)
-	offer = normalizeOffer(offer)
-	if not offer then
-		return false
+local function isStarred(id) return table.find(stars, id) ~= nil end
+
+local function refreshStars()
+	local panel = child('stars')
+	for i, id in ipairs(stars) do
+		local widget = panel:getChildByIndex(i) or g_ui.createWidget('MkStar', panel)
+		widget.item:setItemId(id)
+		widget:setOn(id == chosen)
+		local price = bestOffer(id, SELL)
+		widget:setTooltip(nameOf(id) .. '\n' .. (price and tr('Cheapest now: %s gold', money(price)) or tr('None for sale')))
+		widget.onClick = function() selectItem(id) end
 	end
-
-	local id = offer:getId()
-	local offerType = offer:getType()
-	local amount = offer:getAmount()
-	local replaced = false
-
-	if offerType == MarketAction.Buy then
-		if averagePrice > 0 then
-			offer.warn = offer:getPrice() <= averagePrice - math.floor(averagePrice / 4)
-		end
-
-		for i = 1, #marketOffers[MarketAction.Buy] do
-			local o = marketOffers[MarketAction.Buy][i]
-
-			if o:isEqual(id) then
-				marketOffers[MarketAction.Buy][i] = offer
-				replaced = true
-			end
-		end
-
-		if not replaced then
-			table.insert(marketOffers[MarketAction.Buy], offer)
-		end
-	else
-		if averagePrice > 0 then
-			offer.warn = offer:getPrice() >= averagePrice + math.floor(averagePrice / 4)
-		end
-
-		for i = 1, #marketOffers[MarketAction.Sell] do
-			local o = marketOffers[MarketAction.Sell][i]
-
-			if o:isEqual(id) then
-				marketOffers[MarketAction.Sell][i] = offer
-				replaced = true
-			end
-		end
-
-		if not replaced then
-			table.insert(marketOffers[MarketAction.Sell], offer)
-		end
+	-- Empty places show that there is room for more.
+	local places = math.max(6, math.ceil(#stars / 6) * 6)
+	for i = #stars + 1, places do
+		local widget = panel:getChildByIndex(i) or g_ui.createWidget('MkStar', panel)
+		widget.item:setItemId(0)
+		widget:setOn(false)
+		widget:setTooltip(tr('Pick an item and click its star to keep it here.'))
+		widget.onClick = nil
 	end
-
-	return true
+	for i = panel:getChildCount(), places + 1, -1 do panel:getChildByIndex(i):destroy() end
+	panel:setHeight(#stars > 6 and window:getHeight() >= 520 and 79 or 36)
 end
 
-local function updateOffers(offers)
-	if not buyOfferTable or not sellOfferTable then
+local function showStar()
+	child('star'):setImageSource('/modules/game_market/img/' .. (isStarred(chosen) and 'star_on' or 'star_off'))
+end
+
+local function toggleStar()
+	if not chosen then return end
+	local at = table.find(stars, chosen)
+	if at then table.remove(stars, at) else table.insert(stars, chosen) end
+	showStar()
+	refreshStars()
+	send('stars', { list = stars })
+	addEvent(function() if window then refreshList() end end)
+end
+
+-- ------------------------------------------------------------ the right side
+
+local function clearConfirm()
+	removeEvent(confirmEvent)
+	confirmEvent, confirmKey = nil, nil
+	if window then
+		child('buyButton'):setText(tr('Accept'))
+		child('sellButton'):setText(tr('Accept'))
+		child('create'):setText(tr('Create'))
+	end
+end
+
+-- Runs `action`, but asks for a second click when `warning` says something.
+local function careful(button, key, warning, action)
+	if waiting then return end
+	if warning and confirmKey ~= key then
+		clearConfirm()
+		confirmKey = key
+		button:setText(tr('Yes, do it'))
+		setStatus(warning, false)
+		confirmEvent = scheduleEvent(function()
+			clearConfirm()
+			setStatus('')
+		end, CONFIRM_MS)
 		return
 	end
+	clearConfirm()
+	waiting = true
+	removeEvent(waitEvent)
+	waitEvent = scheduleEvent(function() waiting = false end, 5000)
+	action()
+end
 
-	balanceLabel:setColor("#bbbbbb")
-
-	selectedOffer[MarketAction.Buy] = nil
-	selectedOffer[MarketAction.Sell] = nil
-	selectedMyOffer[MarketAction.Buy] = nil
-	selectedMyOffer[MarketAction.Sell] = nil
-
-	buyOfferTable:clearData()
-	buyOfferTable:setSorting(4, TABLE_SORTING_DESC)
-	sellOfferTable:clearData()
-	sellOfferTable:setSorting(4, TABLE_SORTING_ASC)
-	sellButton:setEnabled(false)
-	buyButton:setEnabled(false)
-	buyCancelButton:setEnabled(false)
-	sellCancelButton:setEnabled(false)
-
-	for _, offer in pairs(offers) do
-		mergeOffer(offer)
+local function usualPrice(tier)
+	local sum, count = 0, 0
+	for _, trade in ipairs(detail and detail.recent or {}) do
+		if tier == nil or trade[3] == tier then sum, count = sum + trade[1] * trade[2], count + trade[2] end
 	end
+	return count > 0 and math.floor(sum / count + 0.5) or nil
+end
 
-	for type, offers in pairs(marketOffers) do
-		for i = 1, #offers do
-			addOffer(offers[i], type)
-		end
+local function amountIn(id) return readNumber(child(id):getText()) or 0 end
+
+-- The word on an offer: "Rare", "Craftable", or nothing special.
+local function fillOffer(row, offer, picked)
+	local entry = entryOf(chosen)
+	local word = KINDS[offer[2]] or KINDS[0]
+	row.kind:setText((entry and entry.craftable) and word.name or '')
+	row.kind:setColor(offer[2] == 0 and '#c0c0c0' or word.color)
+	fitText(row.bonus, table.concat(offer[8] or {}, ', '))
+	row:setTooltip(#(offer[8] or {}) > 0 and table.concat(offer[8], '\n') or '')
+	row.amount:setText(money(offer[3]))
+	row.price:setText(money(offer[4]))
+	row.total:setText(money(offer[3] * offer[4]))
+	fitText(row.who, offer[7] == 1 and tr('You') or offer[5])
+	row.who:setColor(offer[7] == 1 and '#ffffff' or '#c0c0c0')
+	row.ends:setText(timeText(offer[6]))
+	row:setOn(picked ~= nil and picked[1] == offer[1])
+end
+
+local pickFirst
+pickFirst = function(rows, old, fits)
+	for _, offer in ipairs(rows) do
+		if old and offer[1] == old[1] then return offer end
+	end
+	for _, offer in ipairs(rows) do
+		if offer[7] ~= 1 and (not fits or fits(offer)) then return offer end
+	end
+	return fits and pickFirst(rows) or nil
+end
+
+local function sellable(tier)
+	return countOf(chosen, tier)
+end
+
+local function maxBuy(offer)
+	return math.max(1, math.min(offer[3], math.floor((info.gold or 0) / math.max(1, offer[4]))))
+end
+
+local function refreshBuyLine()
+	local offer = buyPick
+	local amount = amountIn('buyAmount')
+	child('buyButton'):setEnabled(offer ~= nil and amount > 0 and amount <= offer[3])
+	setSlider('buy', offer and maxBuy(offer))
+	local text = child('buyText')
+	if not offer then return text:setText('') end
+	local cost = amount * offer[4]
+	if amount > offer[3] then
+		text:setText(tr('This offer has %s.', money(offer[3])))
+		text:setColor(RED)
+	elseif cost > (info.gold or 0) then
+		text:setText(tr('Total: %s. You have %s.', money(cost), money(info.gold)))
+		text:setColor(RED)
+		child('buyButton'):setEnabled(false)
+	else
+		text:setText(tr('Total: %s gold', money(cost)))
+		text:setColor('#c8c8c8')
 	end
 end
 
-local function updateHistoryOffers(offers)
-	myOfferHistoryTabel:toggleSorting(false)
+local function refreshSellLine()
+	local offer = sellPick
+	local amount = amountIn('sellAmount')
+	local have = offer and sellable(offer[2]) or 0
+	child('sellButton'):setEnabled(offer ~= nil and amount > 0 and amount <= math.min(have, offer[3]))
+	setSlider('sell', offer and math.min(have, offer[3]))
+	local text = child('sellText')
+	if not offer then return text:setText('') end
+	if have == 0 then
+		text:setText(tr('You have none to sell.'))
+		text:setColor(GREY)
+	elseif amount > math.min(have, offer[3]) then
+		text:setText(amount > have and tr('You have %s.', money(have)) or tr('They want %s.', money(offer[3])))
+		text:setColor(RED)
+	else
+		text:setText(tr('Total: %s gold', money(amount * offer[4])))
+		text:setColor('#c8c8c8')
+	end
+end
 
-	for _, offer in ipairs(offers) do
-		offer = normalizeOffer(offer)
-		local offerType = offer:getType()
-		local id = offer:getId()
-		local player = offer:getPlayer()
-		local amount = offer:getAmount()
-		local price = offer:getPrice()
-		local timestamp = offer:getTimeStamp()
-		local itemName = marketItemNames[offer:getItem():getId()]
-		itemName = itemName or offer:getItem():getMarketData().name
-		local offerTypeName = "?"
+local function pickBuy(offer, keepAmount)
+	if offer and offer[7] == 1 then
+		setStatus(tr('This is your own offer. You can take it down in My Offers.'))
+		return
+	end
+	buyPick = offer
+	if not offer then child('buyAmount'):setText('')
+	elseif not keepAmount then child('buyAmount'):setText('1') end
+	drawList(lists.sells)
+	refreshBuyLine()
+end
 
-		if offerType == MarketAction.Buy then
-			offerTypeName = "Buy"
-		elseif offerType == MarketAction.Sell then
-			offerTypeName = "Sell"
+local function pickSell(offer, keepAmount)
+	if offer and offer[7] == 1 then
+		setStatus(tr('This is your own offer. You can take it down in My Offers.'))
+		return
+	end
+	sellPick = offer
+	if not offer then
+		child('sellAmount'):setText('')
+	elseif not keepAmount then
+		child('sellAmount'):setText(tostring(math.max(1, math.min(offer[3], sellable(offer[2])))))
+	end
+	drawList(lists.buys)
+	refreshSellLine()
+end
+
+-- The list says what exists: All, Normal (3), Craftable (12) ...
+local function refreshKinds()
+	local panel = child('kinds')
+	panel:destroyChildren()
+	local entry = entryOf(chosen)
+	local show = entry ~= nil and entry.craftable
+	for _, id in ipairs({ 'sellsHeads', 'buysHeads' }) do child(id).kind:setText(show and tr('Kind') or '') end
+	fitLists()
+	if not show then return end
+	local counts, all = {}, 0
+	for _, list in ipairs({ detail and detail.sells or {}, detail and detail.buys or {} }) do
+		for _, offer in ipairs(list) do
+			counts[offer[2]] = (counts[offer[2]] or 0) + 1
+			all = all + 1
 		end
+	end
+	local x = 0
+	-- From the right: Craftable, Normal, All.
+	local function chip(name, tier, count)
+		local button = g_ui.createWidget('MkButton', panel)
+		button:addAnchor(AnchorTop, 'parent', AnchorTop)
+		button:addAnchor(AnchorRight, 'parent', AnchorRight)
+		button:setText(name .. (count > 0 and ' (' .. count .. ')' or ''))
+		local width = button:getTextSize().width + 16
+		button:setSize({ width = width, height = 19 })
+		button:setMarginRight(x)
+		button:setOn(kind == tier)
+		if tier == nil and info.sellsRare ~= 1 then button:setTooltip(tr('Rare, Superior, Exalted and Prime gear: trade with other players.')) end
+		button.onClick = function()
+			kind = tier
+			buyPick, sellPick = nil, nil
+			kindOptions = {}
+			refreshCard()
+			refreshKinds()
+			showOffers()
+			refreshOwnOffer()
+		end
+		x = x + width + 3
+	end
+	local order = info.sellsRare == 1 and KIND_ORDER or { 0, CRAFTABLE }
+	for i = #order, 1, -1 do chip(KINDS[order[i]].name, order[i], counts[order[i]] or 0) end
+	chip(tr('All'), nil, all)
+end
 
-		local row = myOfferHistoryTabel:addRow({
-			{
-				text = offerTypeName
-			},
-			{
-				text = itemName
-			},
-			{
-				text = comma_value(price * amount),
-				sortvalue = price * amount
-			},
-			{
-				text = comma_value(price),
-				sortvalue = price
-			},
-			{
-				text = amount
-			},
-			{
-				text = string.gsub(os.date("%H:%M %d/%m/%y", timestamp), " ", "  "),
-				sortvalue = timestamp
-			}
+local function filtered(rows)
+	local out = {}
+	for _, offer in ipairs(rows or {}) do
+		if kind == nil or offer[2] == kind then out[#out + 1] = offer end
+	end
+	return out
+end
+
+showOffers = function()
+	if not chosen or not detail then return end
+	local sells, buys = filtered(detail.sells), filtered(detail.buys)
+	buyPick, sellPick = pickFirst(sells, buyPick), pickFirst(buys, sellPick, function(offer) return countOf(chosen, offer[2]) > 0 end)
+	local height = 18
+	for _, offer in ipairs(sells) do
+		if #(offer[8] or {}) > 0 then height = 33 end
+	end
+	local what = kind and tr('a %s one', KINDS[kind].name:lower()) or tr('this')
+	setList('sells', sells, tr('Nobody sells %s right now.\nChoose Buy in Create Offer to ask for it.', what), height)
+	setList('buys', buys, tr('Nobody asks for %s right now.', what), 18)
+	pickBuy(buyPick, amountIn('buyAmount') > 0)
+	pickSell(sellPick, amountIn('sellAmount') > 0 and sellPick ~= nil and amountIn('sellAmount') <= sellPick[3])
+end
+
+refreshCard = function()
+	local entry = entryOf(chosen)
+	child('card'):getChildById('slot').item:setItemId(chosen)
+	fitText(child('card'):getChildById('name'), entry.title)
+	showStar()
+	local stash, depot = 0, 0
+	for tier, row in pairs(owned[chosen] or {}) do
+		if tier ~= 'total' then stash, depot = stash + row[1], depot + row[2] end
+	end
+	local text, tip
+	if chosen == info.coin then
+		text = tr('You have %s', money(info.coins))
+		if stash < (info.coins or 0) then
+			text = tr('You have %s, %s to sell', money(info.coins), money(stash))
+			tip = (info.hold or 0) > 0 and tr('New coins can be sold after %d days.', info.hold) or nil
+		end
+	elseif stash + depot == 0 then
+		text = tr('You have none')
+	else
+		text = tr('You have %s', money(stash + depot))
+		local where = {}
+		if stash > 0 then where[#where + 1] = tr('Supply Stash: %s', money(stash)) end
+		if depot > 0 then where[#where + 1] = tr('Depot and inbox: %s', money(depot)) end
+		tip = table.concat(where, '\n')
+	end
+	fitText(child('have'), text)
+
+	-- A Normal and a Craftable one are not worth the same: no price for "All".
+	local usual = detail and (kind or not entry.craftable) and usualPrice(kind or 0)
+	local price = usual and tr('Usual price %s', money(usual)) or detail and (detail.shop or 0) > 0 and tr('Shops pay %s', money(detail.shop)) or ''
+	fitText(child('prices'), price)
+	child('card'):setTooltip(tip or '')
+	refreshDetails()
+end
+
+-- The Details page: what the item is, and what it was sold for.
+refreshDetails = function()
+	if page ~= 'details' or not chosen then return end
+	local entry = entryOf(chosen)
+	child('detailItem'):setItemId(chosen)
+	child('detailName'):setText(entry.title .. (kind and kind > 0 and ' (' .. KINDS[kind].name .. ')' or ''))
+	local facts, numbers, sold = {}, {}, {}
+	for _, fact in ipairs(detail and detail.facts or {}) do
+		local word = FACTS[fact[1]]
+		if word then facts[#facts + 1] = { word == '' and tr('About') or word, fact[2] } end
+	end
+	if detail and (detail.shop or 0) > 0 then facts[#facts + 1] = { tr('Shops pay'), tr('%s gold', money(detail.shop)) } end
+	local count, sum, high, low = 0, 0, nil, nil
+	for _, trade in ipairs(detail and detail.recent or {}) do
+		if kind == nil or trade[3] == kind then
+			count, sum = count + trade[2], sum + trade[1] * trade[2]
+			high, low = math.max(high or 0, trade[1]), math.min(low or trade[1], trade[1])
+			sold[#sold + 1] = { tr('%s ago', timeText(trade[5] or 0)), tr('%s x %s gold', money(trade[2]), money(trade[1])) ..
+				(trade[3] > 0 and ' (' .. KINDS[trade[3]].name .. ')' or '') }
+		end
+	end
+	local function gold(n) return n and tr('%s gold', money(n)) or '-' end
+	numbers[1] = { tr('Sold'), count > 0 and money(count) or '-' }
+	numbers[2] = { tr('Highest price'), gold(high) }
+	numbers[3] = { tr('Average price'), gold(count > 0 and sum / count or nil) }
+	numbers[4] = { tr('Lowest price'), gold(low) }
+	numbers[5] = { tr('Cheapest now'), gold(bestOffer(chosen, SELL, kind)) }
+	numbers[6] = { tr('Best buyer now'), gold(bestOffer(chosen, BUY, kind)) }
+	setList('facts', facts, tr('Nothing special about this item.'))
+	setList('numbers', numbers, '')
+	setList('sold', sold, tr('Nobody has sold this yet.'))
+end
+
+-- ------------------------------------------------------------ your own offer
+
+local function offerKind()
+	local option = child('offerKind'):getCurrentOption()
+	return option and kindOptions[option.data] or nil
+end
+
+-- What people ask now, and a price that would be the first to go.
+local function suggestedPrice(tier)
+	if mode == SELL then
+		return bestOffer(chosen, SELL, tier) or bestOffer(chosen, BUY, tier) or usualPrice(tier) or
+			(detail and detail.shop > 0 and tier == 0 and detail.shop * 2) or nil
+	end
+	return bestOffer(chosen, BUY, tier) or usualPrice(tier) or bestOffer(chosen, SELL, tier)
+end
+
+local function fee(total) return math.max(20, math.min(1000, math.ceil(total / 100))) end
+
+local function refreshHelp()
+	local option = offerKind()
+	local help, button = child('help'), child('create')
+	button:setEnabled(false)
+	if not chosen or not option then
+		fitText(help, mode == SELL and tr('You have none of these. Things in your Supply Stash, depot or inbox can be sold.') or '')
+		help:setColor(GREY)
+		return
+	end
+	local amount, price = amountIn('offerAmount'), readNumber(child('offerPrice'):getText()) or 0
+	local total = amount * price
+	local cost = fee(total)
+	local low, high = bestOffer(chosen, SELL, option.tier), bestOffer(chosen, BUY, option.tier)
+	local text, color = '', '#c8c8c8'
+	if amount < 1 or price < 1 then
+		text = low and tr('Cheapest now: %s gold.', money(low)) or high and tr('Someone pays %s gold.', money(high)) or
+			tr('Write a price for each.')
+	elseif mode == SELL and amount > option.count then
+		text, color = tr('You have %s.', money(option.count)), RED
+	elseif total > MAX_PRICE then
+		text, color = tr('One offer can be worth at most %s gold.', money(MAX_PRICE)), RED
+	elseif mode == SELL and cost > (info.gold or 0) then
+		text, color = tr('The fee is %s gold. You do not have that much.', money(cost)), RED
+	elseif mode == BUY and total + cost > (info.gold or 0) then
+		text, color = tr('You need %s gold. You have %s.', money(total + cost), money(info.gold)), RED
+	else
+		button:setEnabled(true)
+		if mode == SELL then
+			text = tr('You get %s gold when it sells. Fee now: %s.', money(total), money(cost))
+			if high and high >= price then
+				text, color = tr('Someone already pays %s gold. Accept their offer above.', money(high)), '#ffffff'
+			elseif low and price > low then
+				text = text .. ' ' .. tr('Cheapest now: %s.', money(low))
+			end
+		else
+			text = tr('You pay %s gold now, and a fee of %s.', money(total), money(cost))
+			if low and low <= price then
+				text, color = tr('Someone already sells for %s gold. Accept that offer above.', money(low)), '#ffffff'
+			elseif high and price < high then
+				text = text .. ' ' .. tr('Others pay %s.', money(high))
+			end
+		end
+	end
+	help:setColor(color)
+	fitText(help, text)
+end
+
+local function offerMax()
+	local option = offerKind()
+	if not option or not entryOf(chosen) then return 1 end
+	local most = entryOf(chosen).byNumber and 64000 or 2000
+	if mode == SELL then return math.min(option.count, most) end
+	local price = readNumber(child('offerPrice'):getText()) or 0
+	return price > 0 and math.max(1, math.min(most, math.floor((info.gold or 0) / price))) or 1
+end
+
+-- Selling loot: all of it. Selling gear or coins, or buying: one.
+function fillAmount()
+	local entry = entryOf(chosen)
+	child('offerAmount'):setText(tostring(mode == SELL and entry and not entry.craftable and entry.byNumber and chosen ~= info.coin and offerMax() or 1))
+	setSlider('offer', offerMax())
+end
+
+local function fillPrice()
+	local option = offerKind()
+	if priceTouched then return refreshHelp() end
+	local price = option and suggestedPrice(option.tier)
+	child('offerPrice'):setText(price and tostring(price) or '')
+	priceTouched = false
+	refreshHelp()
+end
+
+refreshOwnOffer = function()
+	local combo = child('offerKind')
+	local entry = entryOf(chosen)
+	local old = offerKind()
+	child('modeSell'):setChecked(mode == SELL)
+	child('modeBuy'):setChecked(mode == BUY)
+	kindOptions = {}
+	if entry then
+		if mode == BUY then
+			kindOptions[1] = { tier = 0, count = 64000, text = entry.craftable and tr('Normal') or entry.title }
+			if entry.craftable then kindOptions[2] = { tier = CRAFTABLE, count = 64000, text = tr('Craftable') } end
+		else
+			for _, tier in ipairs({ 0, CRAFTABLE }) do
+				local count = countOf(chosen, tier)
+				if count > 0 then
+					local name = entry.craftable and KINDS[tier].name or entry.title
+					kindOptions[#kindOptions + 1] = { tier = tier, count = count, text = tr('%s (you have %s)', name, money(count)) }
+				end
+			end
+			for _, item in ipairs(info.rare or {}) do
+				if item[1] == chosen then
+					local text = KINDS[item[2]].name .. ': ' .. table.concat(item[4], ', ')
+					if #text > 50 then text = text:sub(1, 47) .. '...' end
+					kindOptions[#kindOptions + 1] = { tier = item[2], count = 1, key = item[3], text = text, bonus = table.concat(item[4], '\n') }
+				end
+			end
+		end
+	end
+	combo.onOptionChange = nil
+	combo:clearOptions()
+	local pick = 1
+	for i, option in ipairs(kindOptions) do
+		-- Two items can read the same; the box finds its options by text.
+		for j = 1, i - 1 do
+			if kindOptions[j].text == option.text then option.text = option.text .. ' #' .. i end
+		end
+		combo:addOption(option.text, i)
+		if old and old.tier == option.tier and old.key == option.key then pick = i
+		elseif not old and kind == option.tier then pick = i end
+	end
+	if #kindOptions == 0 then combo:addOption(tr('Nothing to sell'), 0) end
+	combo:setCurrentIndex(pick, true)
+	combo:setTooltip(kindOptions[pick] and kindOptions[pick].bonus or '')
+	-- One kind only: nothing to choose, so nothing to show.
+	combo:setVisible(#kindOptions > 1)
+	combo.onOptionChange = function()
+		priceTouched = false
+		local option = offerKind()
+		fillAmount()
+		combo:setTooltip(option and option.bonus or '')
+		fillPrice()
+	end
+	fillPrice()
+	-- The one item of its kind is gone: do not put its price on the next one.
+	local now = offerKind()
+	if old and old.key and mode == SELL and now and now.key ~= old.key then
+		child('offerPrice'):setText('')
+	end
+end
+
+local function setMode(value)
+	mode = value
+	priceTouched = false
+	refreshOwnOffer()
+	fillAmount()
+	refreshHelp()
+end
+
+-- ------------------------------------------------------------ choosing an item
+
+selectItem = function(id, tier)
+	if not entryOf(id) then return end
+	if page ~= 'market' and page ~= 'details' then showPage('market') end
+	clearConfirm()
+	if id ~= chosen or tier ~= nil then
+		detail, buyPick, sellPick = nil, nil, nil
+		kindOptions = {}
+		chosen = id
+		kind = entryOf(id).craftable and (tier or shownTier()) or nil
+		priceTouched = false
+		mode = (owned[id] and (kind == nil or countOf(id, kind) > 0)) and SELL or BUY
+		child('buyAmount'):setText('')
+		child('sellAmount'):setText('')
+		child('offerAmount'):setText('1')
+		setList('sells', {}, tr('Loading...'))
+		setList('buys', {}, '')
+		refreshBuyLine()
+		refreshSellLine()
+	end
+	local fresh = detail == nil
+	refreshCard()
+	refreshKinds()
+	refreshOwnOffer()
+	if fresh then fillAmount() refreshHelp() end
+	drawList(lists.items)
+	refreshStars()
+	send('item', { i = id })
+end
+
+local function tierPrice(offer)
+	local usual = usualPrice(offer[2])
+	return usual, offer[4]
+end
+
+local function buy()
+	local offer, amount = buyPick, amountIn('buyAmount')
+	if not offer or amount < 1 then return end
+	local usual, price = tierPrice(offer)
+	local warning = usual and price > usual * 3 and tr('This is much more than the usual %s gold. Buy anyway?', money(usual)) or nil
+	careful(child('buyButton'), 'buy' .. offer[1] .. ':' .. amount, warning, function() send('accept', { o = offer[1], n = amount }) end)
+end
+
+local function sellTo()
+	local offer, amount = sellPick, amountIn('sellAmount')
+	if not offer or amount < 1 then return end
+	local usual, price = tierPrice(offer)
+	local warning = usual and price * 3 < usual and tr('This is much less than the usual %s gold. Sell anyway?', money(usual)) or nil
+	careful(child('sellButton'), 'sell' .. offer[1] .. ':' .. amount, warning, function() send('accept', { o = offer[1], n = amount }) end)
+end
+
+local function create()
+	local option = offerKind()
+	if not option then return end
+	local amount, price = amountIn('offerAmount'), readNumber(child('offerPrice'):getText()) or 0
+	local low, high = bestOffer(chosen, SELL, option.tier), bestOffer(chosen, BUY, option.tier)
+	local usual = usualPrice(option.tier)
+	local warning
+	if mode == SELL and high and high > price then
+		warning = tr('Someone already pays %s gold each. Offer it for less anyway?', money(high))
+	elseif mode == BUY and low and low < price then
+		warning = tr('Someone already sells for %s gold each. Offer more anyway?', money(low))
+	elseif mode == SELL and usual and price * 3 < usual then
+		warning = tr('The usual price is %s gold. Sell for %s?', money(usual), money(price))
+	elseif mode == BUY and usual and price > usual * 3 then
+		warning = tr('The usual price is %s gold. Pay %s?', money(usual), money(price))
+	end
+	careful(child('create'), table.concat({ 'new', chosen, option.tier, amount, price, mode }, ':'), warning, function()
+		priceTouched = false
+		send('create', { s = mode, i = chosen, t = option.tier, n = amount, p = price, k = option.key, h = child('hidden'):isChecked() and 1 or 0 })
+	end)
+end
+
+-- ------------------------------------------------------------ my offers and history
+
+local WORDS = {
+	[1] = { [SELL] = 'Taken down', [BUY] = 'Taken down' },
+	[2] = { [SELL] = 'Ran out of time', [BUY] = 'Ran out of time' },
+	[3] = { [SELL] = 'Sold', [BUY] = 'Bought' },
+	[4] = { [SELL] = 'Sold', [BUY] = 'Bought' },
+}
+
+local myRows = { mine = {}, history = {} }
+
+local function kindName(id, tier)
+	return (tier > 0 and KINDS[tier] and KINDS[tier].name .. ' ' or '') .. nameOf(id)
+end
+
+local function fillMine(row, data)
+	row.item:setItemId(data.id)
+	fitText(row.name, money(data.amount) .. ' x ' .. kindName(data.id, data.tier))
+	row.name:setColor(data.tier > 0 and KINDS[data.tier].color or WHITE)
+	fitText(row.note, data.note)
+	row.note:setColor(data.color or '#c8c8c8')
+	row:setTooltip(data.tip or '')
+	row.price:setText(tr('%s gold', money(data.amount * data.price)))
+	row.each:setText(data.amount > 1 and tr('%s each', money(data.price)) or '')
+	row.when:setText(data.when)
+	row.button:setVisible(data.offer ~= nil)
+	row.button:setText(confirmKey == 'cancel' .. tostring(data.offer) and tr('Sure?') or tr('Cancel'))
+	row.button.onClick = function()
+		if waiting then return end
+		local key = 'cancel' .. data.offer
+		if confirmKey ~= key then
+			clearConfirm()
+			confirmKey = key
+			confirmEvent = scheduleEvent(function() clearConfirm() drawList(lists.mine) end, CONFIRM_MS)
+			return drawList(lists.mine)
+		end
+		clearConfirm()
+		waiting = true
+		removeEvent(waitEvent)
+		waitEvent = scheduleEvent(function() waiting = false end, 5000)
+		send('cancel', { o = data.offer })
+	end
+end
+
+local function refreshMine()
+	if page == 'mine' then
+		setList('mine', myRows.mine, tr('You have no offers. Pick an item in the Market and make one.'))
+	elseif page == 'history' then
+		setList('mine', myRows.history, tr('Nothing bought or sold yet.'))
+	end
+end
+
+local function onMine(data)
+	myRows = { mine = {}, history = {} }
+	for _, offer in ipairs(data.offers or {}) do
+		local bonus = table.concat(offer[8] or {}, ', ')
+		table.insert(myRows.mine, {
+			id = offer[9], tier = offer[2], amount = offer[3], price = offer[4], offer = offer[1],
+			note = (offer[10] == SELL and tr('For sale') or tr('Wanted')) .. (bonus ~= '' and ': ' .. bonus or ''),
+			color = offer[10] == SELL and GOLD or GREEN, tip = table.concat(offer[8] or {}, '\n'),
+			when = tr('%s left', timeText(offer[6])),
 		})
 	end
-
-	myOfferHistoryTabel:toggleSorting(false)
-	myOfferHistoryTabel:sort()
+	for _, row in ipairs(data.history or {}) do
+		local done = row[6] == 3 or row[6] == 4
+		table.insert(myRows.history, {
+			id = row[1], tier = row[2], amount = row[4], price = row[5],
+			note = tr((WORDS[row[6]] or WORDS[1])[row[3]] or ''), color = done and (row[3] == SELL and GREEN or BLUE) or GREY,
+			when = tr('%s ago', timeText(row[7])),
+		})
+	end
+	refreshMine()
 end
 
-local function updateDetails(itemId, descriptions, purchaseStats, saleStats)
-	if not selectedItem then
-		return
+function showPage(name)
+	page = name
+	clearConfirm()
+	local mine = name == 'mine' or name == 'history'
+	child('pageMarket'):setVisible(name == 'market')
+	child('pageDetails'):setVisible(name == 'details')
+	child('pageMine'):setVisible(mine)
+	child('tabMarket'):setOn(name == 'market')
+	child('tabDetails'):setOn(name == 'details')
+	child('tabMine'):setOn(mine)
+	child('subOffers'):setOn(name == 'mine')
+	child('subHistory'):setOn(name == 'history')
+	fitLists()
+	refreshDetails()
+	if mine then
+		toTop('mine')
+		refreshMine()
+		send('mine')
 	end
+end
 
-	detailsTable:clearData()
+-- ------------------------------------------------------------ from the server
 
-	for k, desc in pairs(descriptions) do
-		local descriptionName = getMarketDescriptionName(desc[1]) or ("Attribute " .. desc[1])
-		local columns = {
-			{
-				text = descriptionName .. ":"
-			},
-			{
-				text = desc[2]
-			}
+local function setCatalog(data)
+	catalog, catalogById, catalogVersion = {}, {}, data.v
+	for _, row in ipairs(data.items) do
+		local entry = {
+			id = row[1], name = row[2]:lower(), title = title(row[2]), category = row[3], craftable = row[4] == 1,
+			level = row[5], vocations = row[6], byNumber = row[7] == 1,
 		}
-
-		detailsTable:addRow(columns)
+		catalog[#catalog + 1] = entry
+		catalogById[entry.id] = entry
 	end
-
-	sellStatsTable:clearData()
-
-	if table.empty(saleStats) then
-		sellStatsTable:addRow({
-			{
-				text = "No information"
-			}
-		})
-	else
-		local offerAmount = 0
-		local transactions = 0
-		local totalPrice = 0
-		local highestPrice = 0
-		local lowestPrice = 0
-
-		for _, stat in pairs(saleStats) do
-			if not stat:isNull() then
-				offerAmount = offerAmount + 1
-				transactions = transactions + stat:getTransactions()
-				totalPrice = totalPrice + stat:getTotalPrice()
-				local newHigh = stat:getHighestPrice()
-
-				if highestPrice < newHigh then
-					highestPrice = newHigh
-				end
-
-				local newLow = stat:getLowestPrice()
-
-				if (lowestPrice == 0 or newLow < lowestPrice) and newLow ~= 4294967295.0 then
-					lowestPrice = newLow
-				end
-			end
-		end
-
-		if offerAmount >= 5 and transactions >= 10 then
-			averagePrice = math.round(totalPrice / transactions)
-		else
-			averagePrice = 0
-		end
-
-		sellStatsTable:addRow({
-			{
-				text = "Total Transactions:"
-			},
-			{
-				text = transactions
-			}
-		})
-		sellStatsTable:addRow({
-			{
-				text = "Highest Price:"
-			},
-			{
-				text = highestPrice
-			}
-		})
-
-		if totalPrice > 0 and transactions > 0 then
-			sellStatsTable:addRow({
-				{
-					text = "Average Price:"
-				},
-				{
-					text = math.floor(totalPrice / transactions)
-				}
-			})
-		else
-			sellStatsTable:addRow({
-				{
-					text = "Average Price:"
-				},
-				{
-					text = 0
-				}
-			})
-		end
-
-		sellStatsTable:addRow({
-			{
-				text = "Lowest Price:"
-			},
-			{
-				text = lowestPrice
-			}
-		})
-	end
-
-	buyStatsTable:clearData()
-
-	if table.empty(purchaseStats) then
-		buyStatsTable:addRow({
-			{
-				text = "No information"
-			}
-		})
-	else
-		local transactions = 0
-		local totalPrice = 0
-		local highestPrice = 0
-		local lowestPrice = 0
-
-		for _, stat in pairs(purchaseStats) do
-			if not stat:isNull() then
-				transactions = transactions + stat:getTransactions()
-				totalPrice = totalPrice + stat:getTotalPrice()
-				local newHigh = stat:getHighestPrice()
-
-				if highestPrice < newHigh then
-					highestPrice = newHigh
-				end
-
-				local newLow = stat:getLowestPrice()
-
-				if (lowestPrice == 0 or newLow < lowestPrice) and newLow ~= 4294967295.0 then
-					lowestPrice = newLow
-				end
-			end
-		end
-
-		buyStatsTable:addRow({
-			{
-				text = "Total Transactions:"
-			},
-			{
-				text = transactions
-			}
-		})
-		buyStatsTable:addRow({
-			{
-				text = "Highest Price:"
-			},
-			{
-				text = highestPrice
-			}
-		})
-
-		if totalPrice > 0 and transactions > 0 then
-			buyStatsTable:addRow({
-				{
-					text = "Average Price:"
-				},
-				{
-					text = math.floor(totalPrice / transactions)
-				}
-			})
-		else
-			buyStatsTable:addRow({
-				{
-					text = "Average Price:"
-				},
-				{
-					text = 0
-				}
-			})
-		end
-
-		buyStatsTable:addRow({
-			{
-				text = "Lowest Price:"
-			},
-			{
-				text = lowestPrice
-			}
-		})
-	end
+	table.sort(catalog, function(a, b) return a.name < b.name or a.name == b.name and a.id < b.id end)
 end
 
-local function updateSelectedItem(widget)
-	selectedItem.item = widget.item
-	selectedItem.ref = widget
-
-	Market.resetCreateOffer()
-
-	if Market.isItemSelected() then
-		selectedItem:setItem(selectedItem.item.displayItem)
-		ItemsDatabase.setTier(selectedItem, selectedItem.item.displayItem)
-		nameLabel:setText(selectedItem.item.marketData.name)
-		clearOffers()
-		Market.enableCreateOffer(true)
-		MarketProtocol.sendMarketBrowse(selectedItem.item.marketData.tradeAs)
-	else
-		Market.clearSelectedItem()
+local function onInfo(data)
+	local oldStars = stars
+	info = data
+	owned = {}
+	for _, row in ipairs(data.own or {}) do
+		local item = owned[row[1]] or { total = 0 }
+		item[row[2]] = { row[3], row[4] }
+		item.total = item.total + row[3] + row[4]
+		owned[row[1]] = item
 	end
-end
-
-local function updateBalance(balance)
-	local balance = tonumber(balance)
-
-	if not balance then
-		return
-	end
-
-	if balance < 0 then
-		balance = 0
-	end
-
-	information.balance = balance
-
-	balanceLabel:setText("Balance: " .. comma_value(balance) .. " gold")
-	balanceLabel:resizeToText()
-end
-
-local function updateFee(price, amount)
-	fee = math.ceil(price / 100 * amount)
-
-	if fee < 20 then
-		fee = 20
-	elseif fee > 1000 then
-		fee = 1000
-	end
-
-	feeLabel:setText("Fee: " .. comma_value(fee))
-	feeLabel:resizeToText()
-end
-
-local function destroyAmountWindow()
-	if amountWindow then
-		amountWindow:destroy()
-
-		amountWindow = nil
-	end
-end
-
-local function cancelMyOffer(actionType)
-	local offer = selectedMyOffer[actionType]
-
-	MarketProtocol.sendMarketCancelOffer(offer:getTimeStamp(), offer:getCounter())
-	Market.refreshMyOffers()
-end
-
-local function openAmountWindow(callback, actionType, actionText)
-	if not Market.isOfferSelected(actionType) then
-		return
-	end
-
-	amountWindow = g_ui.createWidget("AmountWindow", rootWidget)
-
-	amountWindow:lock()
-
-	local offer = selectedOffer[actionType]
-	local item = offer:getItem()
-	local maximum = offer:getAmount()
-
-	if actionType == MarketAction.Sell then
-		local tier = item.getTier and item:getTier() or 0
-		local depot = Market.getDepotCount(item:getId(), tier)
-
-		if depot < maximum then
-			maximum = depot
-		end
-	else
-		maximum = math.min(maximum, math.floor(information.balance / offer:getPrice()))
-	end
-
-	if item:isStackable() then
-		maximum = math.min(maximum, MarketMaxAmountStackable)
-	else
-		maximum = math.min(maximum, MarketMaxAmount)
-	end
-
-	local itembox = amountWindow:getChildById("item")
-
-	itembox:setItem(item)
-	ItemsDatabase.setTier(itembox, item)
-
-	local scrollbar = amountWindow:getChildById("amountScrollBar")
-
-	scrollbar:setText(comma_value(offer:getPrice()) .. "gp")
-
-	function scrollbar.onValueChange(widget, value)
-		widget:setText(comma_value(value * offer:getPrice()) .. "gp")
-		itembox:setText(comma_value(value))
-	end
-
-	scrollbar:setRange(1, maximum)
-	scrollbar:setValue(1)
-
-	local okButton = amountWindow:getChildById("buttonOk")
-
-	if actionText then
-		okButton:setText(actionText)
-	end
-
-	local function okFunc()
-		local counter = offer:getCounter()
-		local timestamp = offer:getTimeStamp()
-
-		callback(scrollbar:getValue(), timestamp, counter)
-		destroyAmountWindow()
-	end
-
-	local cancelButton = amountWindow:getChildById("buttonCancel")
-
-	local function cancelFunc()
-		destroyAmountWindow()
-	end
-
-	amountWindow.onEnter = okFunc
-	amountWindow.onEscape = cancelFunc
-	okButton.onClick = okFunc
-	cancelButton.onClick = cancelFunc
-end
-
-local function onSelectSellOffer(table, selectedRow, previousSelectedRow)
-	updateBalance()
-
-	for _, offer in pairs(marketOffers[MarketAction.Sell]) do
-		if offer:isEqual(selectedRow.ref) then
-			selectedOffer[MarketAction.Buy] = offer
+	if data.sum then
+		summary = {}
+		for _, row in ipairs(data.sum) do
+			summary[row[1]] = summary[row[1]] or {}
+			table.insert(summary[row[1]], row)
 		end
 	end
+	stars = data.stars or oldStars
+	child('gold'):setText(money(data.gold))
+	child('coins'):setText(money(data.coins))
+	child('coinIcon'):setItemId(data.coin)
+	child('goldIcon'):setImageSource('/images/store/icon-goldcoin')
 
-	local offer = selectedOffer[MarketAction.Buy]
+	if data.open == 1 then
+		waiting = false
+		setStatus('')
+		window:show()
+		window:raise()
+		window:focus()
+		fit()
+		if wanted or page ~= 'market' then showPage('market') end
+	end
+	if not window:isVisible() then return end
+	refreshStars()
+	refreshList()
+	if data.open == 1 then
+		local id, tier = nil, nil
+		if wanted then id, tier = wanted[1], wanted[2] end
+		wanted = nil
+		id = id or chosen or stars[1] or data.coin
+		chosen = nil
+		selectItem(id, tier)
+		if tier and countOf(id, tier) > 0 then setMode(SELL) end
+	elseif chosen then
+		refreshCard()
+		refreshOwnOffer()
+		refreshBuyLine()
+		refreshSellLine()
+	end
+end
 
-	if offer then
-		local price = offer:getPrice()
+local handlers = {}
 
-		if information.balance < price then
-			balanceLabel:setColor("#b22222")
-			buyButton:setEnabled(false)
-		else
-			local slice = information.balance / 2
+function handlers.cat(data) setCatalog(data) end
+function handlers.info(data) onInfo(data) end
+function handlers.mine(data) onMine(data) end
+function handlers.close() hide() end
 
-			if price / slice * 100 <= 40 then
-				color = "#008b00"
-			elseif price / slice * 100 <= 70 then
-				color = "#eec900"
-			else
-				color = "#ee9a00"
-			end
+function handlers.sum(data)
+	summary[data.i] = data.rows and #data.rows > 0 and data.rows or nil
+	if not window:isVisible() then return end
+	drawList(lists.items)
+	refreshStars()
+	refreshHelp()
+end
 
-			balanceLabel:setColor(color)
-			buyButton:setEnabled(true)
+function handlers.item(data)
+	if data.i ~= chosen then return end
+	detail = data
+	refreshCard()
+	refreshKinds()
+	showOffers()
+	if not priceTouched then fillPrice() else refreshHelp() end
+end
+
+function handlers.done(data)
+	waiting = false
+	setStatus(data.text, data.ok == 1)
+	if data.ok == 1 then
+		child('buyAmount'):setText(buyPick and '1' or '')
+	end
+	refreshHelp()
+end
+
+local function onOpcode(protocol, opcode, buffer)
+	if buffer:sub(1, 1) == '#' then
+		local part, count, text = buffer:match('^#(%d+)/(%d+)#(.*)$')
+		part, count = tonumber(part), tonumber(count)
+		if not part then return end
+		if part == 1 then parts = {} end
+		parts[part] = text
+		if part < count then return end
+		if #parts ~= count then parts = {} return end
+		buffer = table.concat(parts)
+		parts = {}
+	end
+	local ok, data = pcall(json.decode, buffer)
+	if not ok or type(data) ~= 'table' then return end
+	if handlers[data.a] then handlers[data.a](data) end
+end
+
+-- The server speaks its old packets until our "hello" arrives. Read them to the
+-- end so that nothing after them is lost, and ask for this window instead.
+local function onLegacy(protocol, msg)
+	local kindOfPacket = msg:getU8()
+	if kindOfPacket == 0 then
+		local text = msg:getString()
+		if modules.game_textmessage then modules.game_textmessage.displayFailureMessage(text) end
+	elseif kindOfPacket == 1 then
+		msg:getU64()
+		msg:getU16()
+		msg:getU16()
+		local last = msg:getU8() == 1
+		for _ = 1, msg:getU16() do
+			msg:getU16()
+			msg:getU8()
+			msg:getString()
+			msg:getU16()
+			msg:getU8()
 		end
+		if last then send('open', { v = catalogVersion }) end
+	elseif kindOfPacket == 2 then
+		hide()
 	end
 end
 
-local function onSelectBuyOffer(table, selectedRow, previousSelectedRow)
-	updateBalance()
+-- ------------------------------------------------------------ the window
 
-	for _, offer in pairs(marketOffers[MarketAction.Buy]) do
-		if offer:isEqual(selectedRow.ref) then
-			selectedOffer[MarketAction.Sell] = offer
-
-			local item = offer:getItem()
-			local tier = item.getTier and item:getTier() or 0
-			if Market.getDepotCount(item:getId(), tier) > 0 then
-				sellButton:setEnabled(true)
-			else
-				sellButton:setEnabled(false)
-			end
-		end
+-- The window follows the screen: 880x620 when there is room, smaller on a phone.
+function fit()
+	if not window then return end
+	local width = math.max(640, math.min(880, rootWidget:getWidth() - 8))
+	local height = math.max(360, math.min(620, rootWidget:getHeight() - 8))
+	if g_app.isMobile() then
+		-- A phone shrinks the whole screen until the window fits (client_mobile). So only the shape
+		-- of the screen counts here, or the window would grow each time the screen is shrunk.
+		local shape = rootWidget:getWidth() / math.max(1, rootWidget:getHeight())
+		width = math.max(640, math.min(880, math.floor(368 * shape)))
+		height = math.max(360, math.min(620, math.floor(640 / shape)))
 	end
+	window:setSize({ width = width, height = height })
+	local wide = width >= 780
+	child('left'):setWidth(wide and 252 or 214)
+	for _, id in ipairs({ 'sellsHeads', 'buysHeads' }) do sizeColumns(child(id), wide) end
+	for _, id in ipairs({ 'buy', 'sell' }) do child(id .. 'Slider'):setWidth(wide and 170 or 70) end
+	child('onlyMine'):setText(wide and tr('My Items') or tr('Mine'))
+	child('onlyMine'):setWidth(wide and 68 or 42)
+	child('coinsBox'):setVisible(width >= 700)
+	child('offerKind'):setWidth(wide and 176 or 100)
+	child('hidden'):setVisible(wide)
+	child('offerSlider'):setVisible(wide)
+	fitLists()
 end
 
-local function onSelectMyBuyOffer(table, selectedRow, previousSelectedRow)
-	for _, offer in pairs(marketOffers[MarketAction.Buy]) do
-		if offer:isEqual(selectedRow.ref) then
-			selectedMyOffer[MarketAction.Buy] = offer
-
-			buyCancelButton:setEnabled(true)
-		end
-	end
+-- On a phone there is no room for Ends At.
+function sizeColumns(row, wide)
+	row.ends:setWidth(wide and 62 or 0)
+	row.total:setWidth(wide and 92 or 78)
+	row.price:setWidth(wide and 84 or 72)
+	row.amount:setWidth(wide and 54 or 46)
+	local gear = chosen and entryOf(chosen) and entryOf(chosen).craftable
+	row.kind:setWidth(gear and 64 or 0)
 end
 
-local function onSelectMySellOffer(table, selectedRow, previousSelectedRow)
-	for _, offer in pairs(marketOffers[MarketAction.Sell]) do
-		if offer:isEqual(selectedRow.ref) then
-			selectedMyOffer[MarketAction.Sell] = offer
-
-			sellCancelButton:setEnabled(true)
-		end
-	end
+-- The two tables share what is left above Create Offer.
+function fitLists()
+	-- On a low screen Create Offer opens over the tables, with a button.
+	local low = window:getHeight() < 520
+	child('offerToggle'):setVisible(low and page == 'market')
+	child('offerToggle'):setOn(offerOpen)
+	child('offer'):setVisible(not low or offerOpen)
+	if low then child('offer'):raise() end
+	for _, id in ipairs({ 'sellsHeads', 'buysHeads' }) do sizeColumns(child(id), window:getWidth() >= 780) end
+	-- page height, less titles, heads, the two Accept lines and Create Offer
+	local free = window:getHeight() - 45 - 52 - 121 - (low and 0 or 88)
+	local sells = math.max(24, math.floor(free * 0.58))
+	child('sells'):setHeight(sells)
+	child('buys'):setHeight(math.max(24, free - sells))
 end
 
-local function onChangeCategory(combobox, option)
-	local id = getMarketCategoryId(option)
-
-	if id == MarketCategory.MetaWeapons then
-		subCategoryList:setEnabled(true)
-		slotFilterList:setEnabled(true)
-
-		local subId = getMarketCategoryId(subCategoryList:getCurrentOption().text)
-
-		Market.loadMarketItems(subId)
-	else
-		subCategoryList:setEnabled(false)
-		slotFilterList:setEnabled(false)
-		Market.loadMarketItems(id)
-	end
+local function refit()
+	if not window or not window:isVisible() then return end
+	fit()
+	addEvent(function()
+		if not window or not window:isVisible() then return end
+		refreshList()
+		refreshStars()
+		showOffers()
+		refreshDetails()
+		refreshMine()
+	end)
 end
 
-local function onChangeSubCategory(combobox, option)
-	Market.loadMarketItems(getMarketCategoryId(option))
-	slotFilterList:clearOptions()
-
-	local subId = getMarketCategoryId(subCategoryList:getCurrentOption().text)
-	local slots = MarketCategoryWeapons[subId].slots
-
-	for _, slot in pairs(slots) do
-		if table.haskey(MarketSlotFilters, slot) then
-			slotFilterList:addOption(MarketSlotFilters[slot])
-		end
-	end
-
-	slotFilterList:setEnabled(true)
+function hide()
+	if not window or not window:isVisible() then return end
+	clearConfirm()
+	window:hide()
+	modules.game_interface.getRootPanel():focus()
 end
 
-local function onChangeSlotFilter(combobox, option)
-	Market.updateCurrentItems()
+function close()
+	hide()
+	send('close')
 end
 
-local function onChangeOfferType(combobox, option)
-	local item = selectedItem.item
-	local maximum = item.thingType:isStackable() and MarketMaxAmountStackable or MarketMaxAmount
-
-	if option == "Sell" then
-		maximum = math.min(maximum, Market.getDepotCount(item.marketData.tradeAs, getMarketItemTier(item)))
-
-		amountEdit:setMaximum(maximum)
-	else
-		amountEdit:setMaximum(maximum)
-	end
+-- For other windows: open the Market on one item. The Supply Stash uses it.
+function show(itemId, tier)
+	wanted = itemId and { itemId, tier } or nil
+	send('open', { v = catalogVersion })
 end
 
-local function onTotalPriceChange()
-	local amount = amountEdit:getValue()
-	local totalPrice = totalPriceEdit:getValue()
-	local piecePrice = math.floor(totalPrice / amount)
-
-	piecePriceEdit:setValue(piecePrice, true)
-
-	if Market.isItemSelected() then
-		updateFee(piecePrice, amount)
-	end
+function toggle()
+	if window:isVisible() then close() else show() end
 end
 
-local function onPiecePriceChange()
-	local amount = amountEdit:getValue()
-	local totalPrice = totalPriceEdit:getValue()
-	local piecePrice = piecePriceEdit:getValue()
-
-	totalPriceEdit:setValue(piecePrice * amount, true)
-
-	if Market.isItemSelected() then
-		updateFee(piecePrice, amount)
-	end
+local function online()
+	removeEvent(helloEvent)
+	-- Extended messages work a moment after the character is in the game.
+	helloEvent = scheduleEvent(function() send('hello', { v = catalogVersion }) end, 1500)
 end
 
-local function onAmountChange()
-	local amount = amountEdit:getValue()
-	local piecePrice = piecePriceEdit:getValue()
-	local totalPrice = piecePrice * amount
-
-	totalPriceEdit:setValue(piecePrice * amount, true)
-
-	if Market.isItemSelected() then
-		updateFee(piecePrice, amount)
-	end
-end
-
-local function onMarketMessage(messageMode, message)
-	Market.displayMessage(message)
-end
-
-local function initMarketItems(items)
-	for c = MarketCategory.First, MarketCategory.Last do
-		marketItems[c] = {}
-	end
-
-	marketItemNames = {}
-	local itemSet = {}
-
-	if items then
-		for _, entry in ipairs(items) do
-			local item = Item.create(entry.id)
-			local thingType = g_things.getThingType(entry.id, ThingCategoryItem)
-			local tier = math.max(0, math.min(10, tonumber(entry.tier) or 0))
-			local itemKey = getDepotItemKey(entry.id, tier)
-
-			if item and thingType and not itemSet[itemKey] then
-				setDisplayItemTier(item, tier)
-				local marketItem = {
-					displayItem = item,
-					thingType = thingType,
-					marketData = {
-						requiredLevel = 0,
-						restrictVocation = 0,
-						name = entry.name,
-						category = entry.category,
-						showAs = entry.id,
-						tradeAs = entry.id,
-						tier = tier
-					}
-				}
-
-				if marketItems[entry.category] ~= nil then
-					table.insert(marketItems[entry.category], marketItem)
-
-					marketItemNames[entry.id] = entry.name
-					itemSet[itemKey] = true
-				end
-			end
-		end
-
-		Market.updateCategories()
-
-		return
-	end
-
-	local types = g_things.findThingTypeByAttr(ThingAttrMarket, 0)
-
-	for i = 1, #types do
-		local itemType = types[i]
-		local item = Item.create(itemType:getId())
-
-		if item then
-			local marketData = itemType:getMarketData()
-
-			if not table.empty(marketData) and not itemSet[marketData.tradeAs] then
-				item:setId(marketData.showAs)
-
-				local marketItem = {
-					displayItem = item,
-					thingType = itemType,
-					marketData = marketData
-				}
-
-				if marketItems[marketData.category] ~= nil then
-					table.insert(marketItems[marketData.category], marketItem)
-
-					itemSet[marketData.tradeAs] = true
-				end
-			end
-		end
-	end
-end
-
-local function initInterface()
-	mainTabBar = marketWindow:getChildById("mainTabBar")
-
-	mainTabBar:setContentWidget(marketWindow:getChildById("mainTabContent"))
-
-	marketOffersPanel = g_ui.loadUI("ui/marketoffers")
-
-	mainTabBar:addTab(tr("Market Offers"), marketOffersPanel)
-
-	selectionTabBar = marketOffersPanel:getChildById("leftTabBar")
-
-	selectionTabBar:setContentWidget(marketOffersPanel:getChildById("leftTabContent"))
-
-	browsePanel = g_ui.loadUI("ui/marketoffers/browse")
-
-	selectionTabBar:addTab(tr("Browse"), browsePanel)
-
-	displaysTabBar = marketOffersPanel:getChildById("rightTabBar")
-
-	displaysTabBar:setContentWidget(marketOffersPanel:getChildById("rightTabContent"))
-
-	itemStatsPanel = g_ui.loadUI("ui/marketoffers/itemstats")
-
-	displaysTabBar:addTab(tr("Statistics"), itemStatsPanel)
-
-	itemDetailsPanel = g_ui.loadUI("ui/marketoffers/itemdetails")
-
-	displaysTabBar:addTab(tr("Details"), itemDetailsPanel)
-
-	itemOffersPanel = g_ui.loadUI("ui/marketoffers/itemoffers")
-
-	displaysTabBar:addTab(tr("Offers"), itemOffersPanel)
-	displaysTabBar:selectTab(displaysTabBar:getTab(tr("Offers")))
-
-	myOffersPanel = g_ui.loadUI("ui/myoffers")
-	local myOffersTab = mainTabBar:addTab(tr("My Offers"), myOffersPanel)
-	offersTabBar = myOffersPanel:getChildById("offersTabBar")
-
-	offersTabBar:setContentWidget(myOffersPanel:getChildById("offersTabContent"))
-
-	currentOffersPanel = g_ui.loadUI("ui/myoffers/currentoffers")
-	myCurrentOffersTab = offersTabBar:addTab(tr("Current Offers"), currentOffersPanel)
-	offerHistoryPanel = g_ui.loadUI("ui/myoffers/offerhistory")
-	myOfferHistoryTab = offersTabBar:addTab(tr("Offer History"), offerHistoryPanel)
-	balanceLabel = marketWindow:getChildById("balanceLabel")
-
-	function mainTabBar.onTabChange(widget, tab)
-		if tab == myOffersTab then
-			local ctab = offersTabBar:getCurrentTab()
-
-			if ctab == myCurrentOffersTab then
-				Market.refreshMyOffers()
-			elseif ctab == myOfferHistoryTab then
-				Market.refreshMyOffersHistory()
-			end
-		else
-			Market.refreshOffers()
-		end
-	end
-
-	function offersTabBar.onTabChange(widget, tab)
-		if tab == myCurrentOffersTab then
-			Market.refreshMyOffers()
-		elseif tab == myOfferHistoryTab then
-			Market.refreshMyOffersHistory()
-		end
-	end
-
-	buyButton = itemOffersPanel:getChildById("buyButton")
-
-	function buyButton.onClick()
-		openAmountWindow(Market.acceptMarketOffer, MarketAction.Buy, "Buy")
-	end
-
-	sellButton = itemOffersPanel:getChildById("sellButton")
-
-	function sellButton.onClick()
-		openAmountWindow(Market.acceptMarketOffer, MarketAction.Sell, "Sell")
-	end
-
-	nameLabel = marketOffersPanel:getChildById("nameLabel")
-	selectedItem = marketOffersPanel:getChildById("selectedItem")
-	totalPriceEdit = marketOffersPanel:getChildById("totalPriceEdit")
-	piecePriceEdit = marketOffersPanel:getChildById("piecePriceEdit")
-	amountEdit = marketOffersPanel:getChildById("amountEdit")
-	feeLabel = marketOffersPanel:getChildById("feeLabel")
-	totalPriceEdit.onValueChange = onTotalPriceChange
-	piecePriceEdit.onValueChange = onPiecePriceChange
-	amountEdit.onValueChange = onAmountChange
-	offerTypeList = marketOffersPanel:getChildById("offerTypeComboBox")
-	offerTypeList.onOptionChange = onChangeOfferType
-	anonymous = marketOffersPanel:getChildById("anonymousCheckBox")
-	createOfferButton = marketOffersPanel:getChildById("createOfferButton")
-	createOfferButton.onClick = Market.createNewOffer
-
-	Market.enableCreateOffer(false)
-
-	filterButtons[MarketFilters.Vocation] = browsePanel:getChildById("filterVocation")
-	filterButtons[MarketFilters.Level] = browsePanel:getChildById("filterLevel")
-	filterButtons[MarketFilters.Depot] = browsePanel:getChildById("filterDepot")
-	filterButtons[MarketFilters.SearchAll] = browsePanel:getChildById("filterSearchAll")
-
-	clearFilters()
-
-	for _, filter in pairs(filterButtons) do
-		filter.onCheckChange = Market.updateCurrentItems
-	end
-
-	searchEdit = browsePanel:getChildById("searchEdit")
-	categoryList = browsePanel:getChildById("categoryComboBox")
-	subCategoryList = browsePanel:getChildById("subCategoryComboBox")
-	slotFilterList = browsePanel:getChildById("slotComboBox")
-
-	slotFilterList:addOption(MarketSlotFilters[255])
-	slotFilterList:setEnabled(false)
-	Market.updateCategories()
-
-	categoryList.onOptionChange = onChangeCategory
-	subCategoryList.onOptionChange = onChangeSubCategory
-	slotFilterList.onOptionChange = onChangeSlotFilter
-	buyOfferTable = itemOffersPanel:recursiveGetChildById("buyingTable")
-	sellOfferTable = itemOffersPanel:recursiveGetChildById("sellingTable")
-	detailsTable = itemDetailsPanel:recursiveGetChildById("detailsTable")
-	buyStatsTable = itemStatsPanel:recursiveGetChildById("buyStatsTable")
-	sellStatsTable = itemStatsPanel:recursiveGetChildById("sellStatsTable")
-	buyOfferTable.onSelectionChange = onSelectBuyOffer
-	sellOfferTable.onSelectionChange = onSelectSellOffer
-	buyMyOfferTable = currentOffersPanel:recursiveGetChildById("myBuyingTable")
-	sellMyOfferTable = currentOffersPanel:recursiveGetChildById("mySellingTable")
-	myOfferHistoryTabel = offerHistoryPanel:recursiveGetChildById("myHistoryTable")
-	buyMyOfferTable.onSelectionChange = onSelectMyBuyOffer
-	sellMyOfferTable.onSelectionChange = onSelectMySellOffer
-	buyCancelButton = currentOffersPanel:getChildById("buyCancelButton")
-
-	function buyCancelButton.onClick()
-		cancelMyOffer(MarketAction.Buy)
-	end
-
-	sellCancelButton = currentOffersPanel:getChildById("sellCancelButton")
-
-	function sellCancelButton.onClick()
-		cancelMyOffer(MarketAction.Sell)
-	end
-
-	buyStatsTable:setColumnWidth({
-		120,
-		270
-	})
-	sellStatsTable:setColumnWidth({
-		120,
-		270
-	})
-	detailsTable:setColumnWidth({
-		120,
-		290
-	})
-	buyOfferTable:setSorting(4, TABLE_SORTING_DESC)
-	sellOfferTable:setSorting(4, TABLE_SORTING_ASC)
-	buyMyOfferTable:setSorting(3, TABLE_SORTING_DESC)
-	sellMyOfferTable:setSorting(3, TABLE_SORTING_DESC)
-	myOfferHistoryTabel:setSorting(6, TABLE_SORTING_DESC)
+local function offline()
+	removeEvent(helloEvent)
+	hide()
+	info, owned, summary, stars, chosen, detail, wanted = {}, {}, {}, {}, nil, nil, nil
+	myRows = { mine = {}, history = {} }
+	waiting = false
 end
 
 function init()
-	g_ui.importStyle("market")
-	g_ui.importStyle("ui/general/markettabs")
-	g_ui.importStyle("ui/general/marketbuttons")
-	g_ui.importStyle("ui/general/marketcombobox")
-	g_ui.importStyle("ui/general/amountwindow")
+	g_ui.importStyle('market')
+	window = g_ui.createWidget('MarketWindow', rootWidget)
+	window:hide()
 
-	offerExhaust[MarketAction.Sell] = 10
-	offerExhaust[MarketAction.Buy] = 20
+	local function offerSetup(row) sizeColumns(row, window:getWidth() >= 780) end
+	local function fillFact(row, data)
+		row.word:setText(data[1])
+		fitText(row.text, data[2])
+		row:setTooltip(row.text:getText() ~= data[2] and data[2] or '')
+	end
+	for _, id in ipairs({ 'facts', 'numbers', 'sold' }) do newList(id, 'MkFact', 18, fillFact) end
+	for _, id in ipairs({ 'buy', 'sell', 'offer' }) do bindSlider(id) end
+	newList('items', 'MkListRow', 36, fillListRow, function(entry) selectItem(entry.id) end)
+	newList('sells', 'MkOffer', 18, function(row, offer) offerSetup(row) fillOffer(row, offer, buyPick) end, pickBuy)
+	newList('buys', 'MkOffer', 18, function(row, offer) offerSetup(row) fillOffer(row, offer, sellPick) end, pickSell)
+	newList('mine', 'MkMine', 38, fillMine)
 
-	registerMessageMode(MessageModes.Market, onMarketMessage)
-	protocol.initProtocol()
-	connect(g_game, {
-		onGameEnd = Market.reset
-	})
-	connect(g_game, {
-		onGameEnd = Market.close
-	})
-	connect(g_game, {
-		onGameStart = Market.updateCategories
-	})
-	connect(g_game, {
-		onCoinBalance = Market.onCoinBalance
-	})
+	local category = child('category')
+	category:addOption(tr('All kinds of items'), 0)
+	for _, row in ipairs(CATEGORIES) do category:addOption(tr(row[1]), row[2]) end
+	category.onOptionChange = function() toTop('items') refreshList() end
+	for _, id in ipairs({ 'onlyMine', 'onlyLevel', 'onlyVoc' }) do
+		child(id).onCheckChange = function() toTop('items') refreshList() end
+	end
+	child('onlyCraftable').onCheckChange = function(widget, checked)
+		toTop('items')
+		refreshList()
+		-- The item on the right follows: Craftable ones, or everything again.
+		if chosen and entryOf(chosen) and entryOf(chosen).craftable then
+			kind = checked and CRAFTABLE or nil
+			buyPick, sellPick = nil, nil
+			kindOptions = {}
+			refreshCard()
+			refreshKinds()
+			showOffers()
+			refreshOwnOffer()
+		end
+	end
+	child('search').onTextChange = function(widget, text)
+		child('searchHint'):setVisible(text == '')
+		removeEvent(searchEvent)
+		searchEvent = scheduleEvent(function() toTop('items') refreshList() end, 120)
+	end
+	child('clear').onClick = function()
+		child('search'):setText('')
+		category:setCurrentIndex(1, true)
+		for _, id in ipairs({ 'onlyMine', 'onlyLevel', 'onlyVoc', 'onlyCraftable' }) do child(id):setChecked(false) end
+		toTop('items')
+		refreshList()
+	end
 
-	marketWindow = g_ui.createWidget("MarketWindow", rootWidget)
+	child('star').onClick = toggleStar
+	child('tabMarket').onClick = function() showPage('market') end
+	child('tabMine').onClick = function() showPage('mine') end
+	child('tabDetails').onClick = function() showPage('details') end
+	child('subOffers').onClick = function() showPage('mine') end
+	child('subHistory').onClick = function() showPage('history') end
+	child('modeSell').onClick = function() setMode(SELL) end
+	child('modeBuy').onClick = function() setMode(BUY) end
 
-	marketWindow:hide()
-	initInterface()
+	-- A number box is filled in already: a click marks all of it, so that what
+	-- you type replaces it.
+	for _, id in ipairs({ 'buyAmount', 'sellAmount', 'offerAmount', 'offerPrice' }) do
+		connect(child(id), { onFocusChange = function(widget, focused)
+			if focused then scheduleEvent(function() if window and widget:isFocused() then widget:selectAll() end end, 50) end
+		end, onClick = function(widget)
+			-- A box keeps its focus while you use another part of the window, so the click counts too.
+			if not widget:hasSelection() then widget:selectAll() end
+		end })
+	end
+	child('buyAmount').onTextChange = refreshBuyLine
+	child('sellAmount').onTextChange = refreshSellLine
+	child('buyButton').onClick = buy
+	child('sellButton').onClick = sellTo
+	child('offerAmount').onTextChange = function()
+		if not syncing then setSlider('offer', offerMax()) end
+		refreshHelp()
+	end
+	child('offerPrice').onTextChange = function()
+		priceTouched = true
+		setSlider('offer', offerMax())
+		refreshHelp()
+	end
+	child('create').onClick = create
+	child('offerToggle').onClick = function()
+		offerOpen = not offerOpen
+		fitLists()
+	end
+
+	ProtocolGame.registerExtendedOpcode(OPCODE, onOpcode)
+	ProtocolGame.registerOpcode(LEGACY_OPCODE, onLegacy)
+	connect(g_game, { onGameStart = online, onGameEnd = offline })
+	connect(rootWidget, { onGeometryChange = refit })
+	showPage('market')
+	if g_game.isOnline() then online() end
 end
 
 function terminate()
-	Market.close()
-	unregisterMessageMode(MessageModes.Market, onMarketMessage)
-	protocol.terminateProtocol()
-	disconnect(g_game, {
-		onGameEnd = Market.reset
-	})
-	disconnect(g_game, {
-		onGameEnd = Market.close
-	})
-	disconnect(g_game, {
-		onGameStart = Market.updateCategories
-	})
-	disconnect(g_game, {
-		onCoinBalance = Market.onCoinBalance
-	})
-	destroyAmountWindow()
-	marketWindow:destroy()
-
-	Market = nil
-end
-
-function Market.reset()
-	balanceLabel:setColor("#bbbbbb")
-	categoryList:setCurrentOption(getMarketCategoryName(MarketCategory.First))
-	searchEdit:setText("")
-	clearFilters()
-	clearMyOffers()
-
-	if not table.empty(information) then
-		Market.updateCurrentItems()
-	end
-end
-
-function Market.updateCategories()
-	categoryList:clearOptions()
-	subCategoryList:clearOptions()
-
-	local categories = {}
-	local addedCategories = {}
-
-	for _, c in ipairs(g_things.getMarketCategories()) do
-		table.insert(categories, getMarketCategoryName(c) or "Unknown")
-
-		addedCategories[c] = true
-	end
-
-	for c, items in ipairs(marketItems) do
-		if #items > 0 and not addedCategories[c] then
-			table.insert(categories, getMarketCategoryName(c) or "Unknown")
-
-			addedCategories[c] = true
-		end
-	end
-
-	table.sort(categories)
-
-	for _, c in ipairs(categories) do
-		categoryList:addOption(c)
-	end
-
-	for i = MarketCategory.Ammunition, MarketCategory.WandsRods do
-		subCategoryList:addOption(getMarketCategoryName(i))
-	end
-	subCategoryList:addOption(getMarketCategoryName(MarketCategory.Unknown1)) -- Fist Weapons
-
-	categoryList:addOption(getMarketCategoryName(255))
-	categoryList:setCurrentOption(getMarketCategoryName(MarketCategory.First))
-	subCategoryList:setEnabled(false)
-end
-
-function Market.displayMessage(message)
-	if marketWindow:isHidden() then
-		return
-	end
-
-	local infoBox = displayInfoBox(tr("Market Error"), message)
-
-	infoBox:lock()
-end
-
-function Market.clearSelectedItem()
-	if Market.isItemSelected() then
-		Market.resetCreateOffer(true)
-		offerTypeList:clearOptions()
-		offerTypeList:setText("Please Select")
-		offerTypeList:setEnabled(false)
-		clearOffers()
-		radioItemSet:selectWidget(nil)
-		nameLabel:setText("No item selected.")
-		selectedItem:setItem(nil)
-		ItemsDatabase.setTier(selectedItem, nil)
-
-		selectedItem.item = nil
-
-		selectedItem.ref:setChecked(false)
-
-		selectedItem.ref = nil
-
-		detailsTable:clearData()
-		buyStatsTable:clearData()
-		sellStatsTable:clearData()
-		Market.enableCreateOffer(false)
-	end
-end
-
-function Market.isItemSelected()
-	return selectedItem and selectedItem.item
-end
-
-function Market.isOfferSelected(type)
-	return selectedOffer[type] and not selectedOffer[type]:isNull()
-end
-
-function Market.getDepotCount(itemId, tier)
-	if not information.depotItems then
-		return 0
-	end
-
-	if tier ~= nil then
-		return information.depotItems[getDepotItemKey(itemId, tier)] or 0
-	end
-	return information.depotItems[itemId] or 0
-end
-
-function Market.enableCreateOffer(enable)
-	offerTypeList:setEnabled(enable)
-	totalPriceEdit:setEnabled(enable)
-	piecePriceEdit:setEnabled(enable)
-	amountEdit:setEnabled(enable)
-	anonymous:setEnabled(enable)
-	createOfferButton:setEnabled(enable)
-
-	local prevAmountButton = marketOffersPanel:recursiveGetChildById("prevAmountButton")
-	local nextAmountButton = marketOffersPanel:recursiveGetChildById("nextAmountButton")
-
-	prevAmountButton:setEnabled(enable)
-	nextAmountButton:setEnabled(enable)
-end
-
-function Market.close(notify)
-	if notify == nil then
-		notify = true
-	end
-
-	if not marketWindow:isHidden() then
-		marketWindow:hide()
-		marketWindow:unlock()
-		modules.game_interface.getRootPanel():focus()
-		Market.clearSelectedItem()
-		Market.reset()
-
-		if notify then
-			MarketProtocol.sendMarketLeave()
-		end
-	end
-end
-
-function Market.incrementAmount()
-	amountEdit:setValue(amountEdit:getValue() + 1)
-end
-
-function Market.decrementAmount()
-	amountEdit:setValue(amountEdit:getValue() - 1)
-end
-
-function Market.updateCurrentItems()
-	if not categoryList or not categoryList:getCurrentOption() then
-		return
-	end
-
-	local id = getMarketCategoryId(categoryList:getCurrentOption().text)
-
-	if id == MarketCategory.MetaWeapons then
-		id = getMarketCategoryId(subCategoryList:getCurrentOption().text)
-	end
-
-	Market.loadMarketItems(id)
-end
-
-function Market.resetCreateOffer(resetFee)
-	piecePriceEdit:setValue(1)
-	totalPriceEdit:setValue(1)
-	amountEdit:setValue(1)
-	refreshTypeList()
-
-	if resetFee then
-		clearFee()
-	else
-		updateFee(0, 0)
-	end
-end
-
-function Market.refreshItemsWidget(selectItem)
-	local selectItem = selectItem or 0
-	itemsPanel = browsePanel:recursiveGetChildById("itemsPanel")
-	local layout = itemsPanel:getLayout()
-
-	layout:disableUpdates()
-	Market.clearSelectedItem()
-	itemsPanel:destroyChildren()
-
-	if radioItemSet then
-		radioItemSet:destroy()
-	end
-
-	radioItemSet = UIRadioGroup.create()
-	local select = nil
-
-	for i = 1, #currentItems do
-		local item = currentItems[i]
-		local itemBox = g_ui.createWidget("MarketItemBox", itemsPanel)
-		itemBox.onCheckChange = Market.onItemBoxChecked
-		itemBox.item = item
-		local tier = getMarketItemTier(item)
-		local itemKey = getDepotItemKey(item.marketData.tradeAs, tier)
-
-		if (type(selectItem) == "number" and selectItem > 0 and item.marketData.tradeAs == selectItem) or selectItem == itemKey then
-			select = itemBox
-			selectItem = 0
-		end
-
-		local itemWidget = itemBox:getChildById("item")
-		setDisplayItemTier(item.displayItem, tier)
-
-		itemWidget:setItem(item.displayItem)
-		ItemsDatabase.setTier(itemWidget, item.displayItem)
-
-		local amount = Market.getDepotCount(item.marketData.tradeAs, tier)
-
-		if amount > 0 then
-			itemWidget:setText(comma_value(amount))
-			itemBox:setTooltip("You have " .. amount .. " in your depot.")
-		end
-
-		radioItemSet:addWidget(itemBox)
-	end
-
-	if select then
-		radioItemSet:selectWidget(select, false)
-		updateSelectedItem(select)
-	end
-
-	layout:enableUpdates()
-	layout:update()
-end
-
-function Market.refreshOffers()
-	if Market.isItemSelected() then
-		Market.onItemBoxChecked(selectedItem.ref)
-	else
-		local ctab = offersTabBar:getCurrentTab()
-
-		if ctab == myCurrentOffersTab then
-			Market.refreshMyOffers()
-		elseif ctab == myOfferHistoryTab then
-			Market.refreshMyOffersHistory()
-		end
-	end
-end
-
-function Market.refreshMyOffers()
-	clearMyOffers()
-	MarketProtocol.sendMarketBrowseMyOffers()
-end
-
-function Market.refreshMyOffersHistory()
-	clearMyOffers()
-	MarketProtocol.sendMarketBrowseMyHistory()
-end
-
-function Market.loadMarketItems(category)
-	clearItems()
-
-	local searchFilter = searchEdit:getText()
-
-	if searchFilter and searchFilter:len() > 2 and filterButtons[MarketFilters.SearchAll]:isChecked() then
-		category = MarketCategory.All
-	end
-
-	if not marketItems[category] and category ~= MarketCategory.All then
-		return
-	end
-
-	if category == MarketCategory.All then
-		for category = MarketCategory.First, MarketCategory.Last do
-			if marketItems[category] then
-				for i = 1, #marketItems[category] do
-					local item = marketItems[category][i]
-
-					if isItemValid(item, category, searchFilter) then
-						table.insert(currentItems, item)
-					end
-				end
-			end
-		end
-	else
-		for i = 1, #marketItems[category] do
-			local item = marketItems[category][i]
-
-			if isItemValid(item, category, searchFilter) then
-				table.insert(currentItems, item)
-			end
-		end
-	end
-
-	Market.refreshItemsWidget()
-end
-
-function Market.createNewOffer()
-	local type = offerTypeList:getCurrentOption().text
-
-	if type == "Sell" then
-		type = MarketAction.Sell
-	else
-		type = MarketAction.Buy
-	end
-
-	if not Market.isItemSelected() then
-		return
-	end
-
-	local spriteId = selectedItem.item.marketData.tradeAs
-	local tier = getMarketItemTier(selectedItem.item)
-	local piecePrice = piecePriceEdit:getValue()
-	local amount = amountEdit:getValue()
-	local anonymous = anonymous:isChecked() and 1 or 0
-	local errorMsg = ""
-
-	if type == MarketAction.Buy then
-		if information.balance < piecePrice * amount + fee then
-			errorMsg = errorMsg .. "Not enough balance to create this offer.\n"
-		end
-	elseif type == MarketAction.Sell then
-		if information.balance < fee then
-			errorMsg = errorMsg .. "Not enough balance to create this offer.\n"
-		end
-
-		if Market.getDepotCount(spriteId, tier) < amount then
-			errorMsg = errorMsg .. "Not enough items in your depot to create this offer.\n"
-		end
-	end
-
-	if piecePriceEdit.maximum < piecePrice then
-		errorMsg = errorMsg .. "Price is too high.\n"
-	elseif piecePrice < piecePriceEdit.minimum then
-		errorMsg = errorMsg .. "Price is too low.\n"
-	end
-
-	if amountEdit.maximum < amount then
-		errorMsg = errorMsg .. "Amount is too high.\n"
-	elseif amount < amountEdit.minimum then
-		errorMsg = errorMsg .. "Amount is too low.\n"
-	end
-
-	if MarketMaxPrice < amount * piecePrice then
-		errorMsg = errorMsg .. "Total price is too high.\n"
-	end
-
-	if MarketMaxOffers <= information.totalOffers then
-		errorMsg = errorMsg .. "You cannot create more offers.\n"
-	end
-
-	local timeCheck = os.time() - lastCreatedOffer
-
-	if timeCheck < offerExhaust[type] then
-		local waitTime = math.ceil(offerExhaust[type] - timeCheck)
-		errorMsg = errorMsg .. "You must wait " .. waitTime .. " seconds before creating a new offer.\n"
-	end
-
-	if errorMsg ~= "" then
-		Market.displayMessage(errorMsg)
-
-		return
-	end
-
-	MarketProtocol.sendMarketCreateOffer(type, spriteId, amount, piecePrice, anonymous, tier)
-
-	lastCreatedOffer = os.time()
-
-	Market.resetCreateOffer()
-end
-
-function Market.acceptMarketOffer(amount, timestamp, counter)
-	if timestamp > 0 and amount > 0 then
-		MarketProtocol.sendMarketAcceptOffer(timestamp, counter, amount)
-		Market.refreshOffers()
-	end
-end
-
-function Market.onItemBoxChecked(widget)
-	if widget:isChecked() then
-		updateSelectedItem(widget)
-	end
-end
-
-function Market.onMarketEnter(depotItems, offers, balance, vocation, items, depotItemTiers)
-	if not loaded or items and #items > 0 then
-		initMarketItems(items)
-
-		loaded = true
-	end
-
-	updateBalance(balance)
-
-	averagePrice = 0
-	information.totalOffers = offers
-	local player = g_game.getLocalPlayer()
-
-	if player then
-		information.player = player
-	end
-
-	if vocation == -1 then
-		if player then
-			information.vocation = player:getVocation()
-		end
-	else
-		information.vocation = vocation
-	end
-
-	information.depotItems = depotItems
-	information.depotItemTiers = depotItemTiers or {}
-
-	for i = 1, #marketItems[MarketCategory.TibiaCoins] do
-		local item = marketItems[MarketCategory.TibiaCoins][i].displayItem
-		depotItems[item:getId()] = tibiaCoins
-		depotItems[getDepotItemKey(item:getId(), 0)] = tibiaCoins
-	end
-
-	if Market.isItemSelected() then
-		local spriteId = selectedItem.item.marketData.tradeAs
-		local selectedKey = getDepotItemKey(spriteId, getMarketItemTier(selectedItem.item))
-
-		MarketProtocol.silent(true)
-		Market.refreshItemsWidget(selectedKey)
-		MarketProtocol.silent(false)
-	else
-		Market.refreshItemsWidget()
-	end
-
-	if table.empty(currentItems) then
-		Market.loadMarketItems(MarketCategory.First)
-	end
-
-	if g_game.isOnline() then
-		marketWindow:show()
-	end
-end
-
-function Market.onMarketLeave()
-	Market.close(false)
-end
-
-function Market.onMarketDetail(itemId, descriptions, purchaseStats, saleStats)
-	updateDetails(itemId, descriptions, purchaseStats, saleStats)
-end
-
-function Market.onMarketBrowse(offers, offersType)
-	if offersType == MarketRequest.MyHistory then
-		updateHistoryOffers(offers)
-	else
-		updateOffers(offers)
-	end
-end
-
-function Market.onCoinBalance(coins, transferableCoins)
-	tibiaCoins = coins
-
-	if not information.depotItems or not marketItems[MarketCategory.TibiaCoins] then
-		return
-	end
-
-	for i = 1, #marketItems[MarketCategory.TibiaCoins] do
-		local item = marketItems[MarketCategory.TibiaCoins][i].displayItem
-		information.depotItems[item:getId()] = tibiaCoins
-		information.depotItems[getDepotItemKey(item:getId(), 0)] = tibiaCoins
-	end
+	disconnect(g_game, { onGameStart = online, onGameEnd = offline })
+	disconnect(rootWidget, { onGeometryChange = refit })
+	ProtocolGame.unregisterExtendedOpcode(OPCODE)
+	ProtocolGame.unregisterOpcode(LEGACY_OPCODE)
+	for _, event in pairs({ confirmEvent, helloEvent, searchEvent, waitEvent }) do removeEvent(event) end
+	if window then window:destroy() window = nil end
 end

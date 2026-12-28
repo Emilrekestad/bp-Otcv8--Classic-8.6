@@ -70,6 +70,14 @@ MainWindow
     margin-right: 5
     focusable: false
 
+  Button
+    id: buttonSell
+    !text: tr('Sell on Market')
+    size: 92 20
+    anchors.left: parent.left
+    anchors.bottom: parent.bottom
+    focusable: false
+
   HorizontalSeparator
     id: horizontalSeparator
     anchors.bottom: prev.top

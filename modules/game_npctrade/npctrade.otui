@@ -227,19 +227,6 @@ MiniWindow
         @onCheckChange: modules.game_npctrade.onShowAllItemsChange()
 
     Button
-      id: sellAllButton
-      !text: tr('Sell all')
-      !tooltip: tr('Sell everything this NPC buys from you. Items you are wearing are never sold.')
-      width: 70
-      height: 20
-      anchors.left: parent.left
-      anchors.bottom: parent.bottom
-      margin-left: 25
-      margin-bottom: 8
-      visible: false
-      @onClick: modules.game_npctrade.onSellAllClick()
-
-    Button
       id: tradeButton
       !text: tr('OK')
       width: 50
