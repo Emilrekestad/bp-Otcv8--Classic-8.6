@@ -107,7 +107,7 @@ function emptied(container)
 	return was
 end
 
-function lootTitle(container, width)
+function lootTitle(container)
 	if container:getItemsCount() == 0 then
 		return tr("Empty")
 	end
@@ -116,7 +116,7 @@ function lootTitle(container, width)
 		return tr("Depot")
 	end
 
-	return width > 90 and tr("Tap to take") or tr("Loot")
+	return tr("Loot")
 end
 
 -- ------------------------------------------------------------------ taking
