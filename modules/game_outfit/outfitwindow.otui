@@ -1,302 +1,399 @@
-LongButton < Button
-  height: 20
+// The outfit window. outfit.lua fills the tabs, the grid and the colours.
 
-FloorTile < UIWidget
-  image-source: /images/game/floor
-  size: 32 32
+OutfitBox < CheckBox
+  anchors.left: parent.left
+  anchors.right: parent.right
+  anchors.verticalCenter: parent.verticalCenter
+  margin-left: 5
+  color: #c0c0c0
+
+OutfitText < Label
+  color: #c0c0c0
   phantom: true
 
-RotateButton < UIButton
-  image-source: /images/ui/rotate_button
-  image-color: #dfdfdf
-  size: 20 20
+OutfitTab < UIButton
+  anchors.top: parent.top
+  anchors.left: parent.left
+  size: 92 20
+  image-source: /images/ui/tabbutton_square
+  image-clip: 0 0 96 18
+  image-border: 3
+  font: cipsoftFont
+  color: white
+  text-offset: 0 1
+  focusable: false
+  change-cursor-image: true
+  cursor: pointer
 
-  $hover:
-    image-color: #ffffff
+  $hover !on:
+    image-clip: 0 18 96 18
+
+  $on:
+    image-clip: 0 36 96 18
+    color: white
+
+OutfitPart < OutfitTab
+  size: 70 18
+
+OutfitArrow < UIButton
+  image-source: /images/game/outfit/outfit_arrows
+  size: 20 20
+  focusable: false
+
+OutfitCheck < FlatPanel
+  size: 155 22
+
+OutfitCell < UIWidget
+  image-source: /images/ui/panel_flat
+  image-border: 1
+  size: 58 58
+  border-width: 1
+  border-color: alpha
+  focusable: false
+  clipping: true
+  change-cursor-image: true
+  cursor: pointer
+
+  $hover !on:
+    border-color: #8a8a8a
+
+  $on:
+    border-color: #ffffff
+
+  UICreature
+    id: creature
+    anchors.top: parent.top
+    anchors.left: parent.left
+    size: 64 64
+    phantom: true
+
+  UIWidget
+    id: picture
+    anchors.centerIn: parent
+    phantom: true
+
+  OutfitText
+    id: label
+    anchors.fill: parent
+    text-align: center
+
+// Phone: the colour a part has now, on its tab
+OutfitPartColor < UIWidget
+  anchors.left: parent.left
+  anchors.right: parent.right
+  anchors.bottom: parent.bottom
+  margin: 0 8 7 8
+  height: 7
+  border: 1 #000000
+  phantom: true
+  focusable: false
+
+// Phone: lies over the colours and follows the finger
+OutfitFinger < UIWidget
+  focusable: false
+  draggable: false
+  phantom: false
+
+  UIWidget
+    id: mark
+    anchors.top: parent.top
+    anchors.left: parent.left
+    border: 1 #000000
+    phantom: true
+    focusable: false
+
+    UIWidget
+      anchors.fill: parent
+      margin: 1
+      border: 2 #ffffff
+      phantom: true
+      focusable: false
+
+OutfitCreature < UICreature
+  phantom: true
+  anchors.top: parent.top
+  anchors.left: parent.left
+
+OutfitFloor < UIWidget
+  anchors.top: parent.top
+  anchors.left: parent.left
+  image-source: /images/game/floor
+  image-smooth: false
+  size: 64 64
+  phantom: true
 
 MainWindow
-  size: 505 360
-  padding-left: 20
-  padding-right: 20
-  padding-top: 25
-  text: Select Outfit
-  color: #999999
+  id: outfitWindow
   @onEnter: modules.game_outfit.accept()
   @onEscape: modules.game_outfit.destroy()
+  size: 748 482
+  !text: tr('Customise Character')
+  color: #999999
+  padding-left: 14
+  padding-right: 14
+  padding-top: 28
+  padding-bottom: 12
 
   FlatPanel
-    id: creaturePanel
-    anchors.left: parent.left
+    id: preview
     anchors.top: parent.top
-    margin-top: 5
-    size: 140 140
-    phantom: true
+    anchors.left: parent.left
+    size: 322 322
+    clipping: true
 
-    UICreature
-      id: creature
-      anchors.centerIn: parent
-      margin-bottom: 12
-      margin-right: 12
-      size: 128 128
-      phantom: true
+    Panel
+      id: floor
+      anchors.fill: parent
+      margin: 1
       clipping: true
-    
-  UIButton
-    id: previousOutfit
-    image-source: /images/game/outfit/outfit_arrows
-    image-clip: 0 0 20 20
-    size: 20 20
-    anchors.top: prev.bottom
-    anchors.left: prev.left
+      phantom: true
+
+    OutfitCreature
+      id: bannerBack
+      size: 128 128
+    OutfitCreature
+      id: hero
+      size: 128 128
+    OutfitCreature
+      id: bannerFront
+      size: 128 128
+    UIWidget
+      id: effect
+      size: 256 256
+      anchors.top: parent.top
+      anchors.left: parent.left
+      image-smooth: false
+      phantom: true
+
+    UIButton
+      id: turnRight
+      image-source: /images/ui/rotate_button
+      image-color: #dfdfdf
+      image-clip: 0 0 20 20
+      size: 20 20
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      margin: 1
+    UIButton
+      id: turnLeft
+      image-source: /images/ui/rotate_button
+      image-color: #dfdfdf
+      image-clip: 20 0 20 20
+      size: 20 20
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      margin: 1
+
+  OutfitText
+    id: previewTitle
+    !text: tr('Preview:')
+    anchors.top: preview.bottom
+    anchors.left: preview.left
+    anchors.right: preview.right
+    text-align: center
+    margin-top: 8
+
+  OutfitCheck
+    id: showMount
+    anchors.top: previewTitle.bottom
+    anchors.left: preview.left
+    margin-top: 6
+
+    OutfitBox
+      id: check
+      !text: tr('Show Mount')
+
+  OutfitCheck
+    id: showBanner
+    anchors.top: showMount.top
+    anchors.right: preview.right
+
+    OutfitBox
+      id: check
+      !text: tr('Show Banner')
+
+  OutfitCheck
+    id: showFloor
+    anchors.top: showMount.bottom
+    anchors.left: preview.left
     margin-top: 5
-    @onClick: modules.game_outfit.cycleOutfit(-1)
 
-    $pressed:
-      image-clip: 40 0 20 20
+    OutfitBox
+      id: check
+      !text: tr('Show Floor')
 
-  FlatPanel
-    id: outfitName
-    anchors.top: prev.top
-    anchors.bottom: prev.bottom
-    anchors.left: prev.right
-    anchors.right: next.left
-    margin-left: 4
-    margin-right: 4
+  OutfitCheck
+    id: showWalk
+    anchors.top: showFloor.top
+    anchors.right: preview.right
 
-  UIButton
-    id: nextOutfit
-    image-source: /images/game/outfit/outfit_arrows
-    image-clip: 20 0 20 20
-    size: 20 20
-    anchors.top: previousOutfit.top
-    anchors.right: creaturePanel.right
-    @onClick: modules.game_outfit.cycleOutfit(1)
+    OutfitBox
+      id: check
+      !text: tr('Movement')
 
-    $pressed:
-      image-clip: 60 0 20 20
-
-  LongButton
-    id: head
-    !text: tr('Head')
-    width: 60
-    anchors.top: creaturePanel.top
-    anchors.left: creaturePanel.right
-    margin-left: 15
-  
-  LongButton
-    id: body
-    !text: tr('Primary')
-    width: 60
-    anchors.top: prev.bottom
-    anchors.left: prev.left
-    margin-top: 5
-  
-  LongButton
-    id: legs
-    !text: tr('Secondary')
-    width: 60
-    anchors.top: prev.bottom
-    anchors.left: prev.left
-    margin-top: 5
-  
-  LongButton
-    id: feet
-    !text: tr('Detail')
-    width: 60
-    anchors.top: prev.bottom
-    anchors.left: prev.left
-    margin-top: 5
-  
   Panel
-    id: colorBoxPanel
-    anchors.left: prev.right
+    id: tabs
+    anchors.top: parent.top
+    anchors.left: preview.right
     anchors.right: parent.right
-    anchors.top: creaturePanel.top
-    margin-left: 5
-    height: 90
-    layout:
-      type: grid
-      cell-size: 11 11
-      cell-spacing: 2
-      num-columns: 19
-      num-lines: 7
-  
-  FlatPanel
-    id: addon1
-    height: 22
-    anchors.top: colorBoxPanel.bottom
-    anchors.left: feet.left
-    anchors.right: mountPanel.left
-    margin-top: 15
-    margin-right: 10
+    margin-left: 14
+    height: 20
 
-    CheckBox
-      id: check
-      !text: tr('Addon 1')
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.left: parent.left
-      anchors.right: parent.right
-      margin-left: 5
-      enabled: false
-
-  FlatPanel
-    id: addon2
-    height: 22
-    anchors.left: prev.left
-    anchors.right: prev.right
-    anchors.top: prev.bottom
-    margin-top: 5
-
-    CheckBox
-      id: check
-      !text: tr('Addon 2')
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.left: parent.left
-      anchors.right: parent.right
-      margin-left: 5
-      enabled: false
-      
-  FlatPanel
-    id: addon3
-    height: 22
-    anchors.left: prev.left
-    anchors.right: prev.right
-    anchors.top: prev.bottom
-    margin-top: 5
-
-    CheckBox
-      id: check
-      !text: tr('Addon 3')
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.left: parent.left
-      anchors.right: parent.right
-      margin-left: 5
-      enabled: false
-
-  FlatPanel
-    id: mountPanel
+  UIWidget
+    id: page
+    image-source: /images/ui/2pixel-up-frame-borderimage
+    image-border: 2
+    anchors.top: tabs.bottom
+    anchors.left: tabs.left
     anchors.right: parent.right
-    anchors.top: feet.bottom
-    margin-top: 12
-    size: 140 140
-    phantom: true
+    margin-top: -2
+    height: 386
 
-    UICreature
-      id: mount
-      anchors.centerIn: parent
-      margin-bottom: 12
-      margin-right: 12
-      size: 128 128
-      phantom: true
-      clipping: true
-    
-  UIButton
-    id: previousMount
-    image-source: /images/game/outfit/outfit_arrows
-    image-clip: 0 0 20 20
-    size: 20 20
-    anchors.top: prev.bottom
-    anchors.left: prev.left
-    margin-top: 5
-    @onClick: modules.game_outfit.cycleMount(-1)
+    OutfitArrow
+      id: before
+      image-clip: 0 0 20 20
+      anchors.top: parent.top
+      anchors.left: parent.left
+      margin: 10
+    FlatPanel
+      id: name
+      color: #c0c0c0
+      height: 20
+      anchors.top: before.top
+      anchors.left: before.right
+      anchors.right: after.left
+      margin-left: 4
+      margin-right: 4
+    OutfitArrow
+      id: after
+      image-clip: 20 0 20 20
+      anchors.top: parent.top
+      anchors.right: parent.right
+      margin: 10
 
-    $pressed:
-      image-clip: 40 0 20 20
+    ScrollablePanel
+      id: list
+      anchors.top: before.bottom
+      anchors.left: before.left
+      margin-top: 6
+      width: 352
+      height: 176
+      vertical-scrollbar: bar
+      layout:
+        type: grid
+        cell-size: 56 56
+        cell-spacing: 2
+        flow: true
+    VerticalScrollBar
+      id: bar
+      anchors.top: list.top
+      anchors.bottom: list.bottom
+      anchors.right: after.right
+      step: 58
+      pixels-scroll: true
 
-  FlatPanel
-    id: mountName
-    anchors.top: prev.top
-    anchors.bottom: prev.bottom
-    anchors.left: prev.right
-    anchors.right: next.left
-    margin-left: 4
-    margin-right: 4
+    Panel
+      id: dress
+      anchors.top: list.bottom
+      anchors.left: before.left
+      anchors.right: after.right
+      anchors.bottom: parent.bottom
+      margin-top: 8
+      margin-bottom: 8
 
-  UIButton
-    id: nextMount
-    image-source: /images/game/outfit/outfit_arrows
-    image-clip: 20 0 20 20
-    size: 20 20
-    anchors.top: previousMount.top
-    anchors.right: mountPanel.right
-    @onClick: modules.game_outfit.cycleMount(1)
+      OutfitCheck
+        id: addon1
+        anchors.top: parent.top
+        anchors.left: parent.left
+        width: 120
 
-    $pressed:
-      image-clip: 60 0 20 20
+        OutfitBox
+          id: check
+          !text: tr('Addon 1')
 
-  Label
-    anchors.top: addon3.bottom
-    anchors.left: parent.left
-    anchors.right: mountPanel.left
-    margin-top: 10
-    margin-right: 10
-    !text: tr("Select an outfit by clicking on the arrows below the character box. Individualise the single parts by using the colour palette. If you are premium and have earned an outfit addon, you can activate it by checking the corresponding box. Mounts earned in the game can be selected from the right-hand box.") 
-    text-wrap: true
-    text-auto-resize: true
-  
+      OutfitCheck
+        id: addon2
+        anchors.top: parent.top
+        anchors.left: addon1.right
+        margin-left: 6
+        width: 120
+
+        OutfitBox
+          id: check
+          !text: tr('Addon 2')
+
+      LongButton
+        id: random
+        !text: tr('Randomise')
+        @onClick: modules.game_outfit.randomize()
+        anchors.top: parent.top
+        anchors.right: parent.right
+        margin-top: 1
+        width: 100
+
+      Panel
+        id: parts
+        anchors.top: addon1.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        margin-top: 6
+        width: 298
+        height: 18
+      UIWidget
+        id: palette
+        image-source: /images/ui/2pixel-up-frame-borderimage
+        image-border: 2
+        anchors.top: parts.bottom
+        anchors.left: parts.left
+        margin-top: -2
+        size: 298 114
+        padding: 6
+        layout:
+          type: grid
+          cell-size: 12 12
+          cell-spacing: 3
+          num-columns: 19
+          num-lines: 7
+
+    Panel
+      id: info
+      anchors.top: list.bottom
+      anchors.left: before.left
+      anchors.right: after.right
+      anchors.bottom: parent.bottom
+      margin-top: 10
+      margin-bottom: 10
+
+      OutfitText
+        id: words
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        text-wrap: true
+        text-auto-resize: true
+      LongButton
+        id: action
+        width: 140
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+
   HorizontalSeparator
-    anchors.top: mountName.bottom
+    id: line
+    anchors.bottom: ok.top
     anchors.left: parent.left
     anchors.right: parent.right
-    margin-top: 25
-  
+    margin-bottom: 9
   LongButton
-    text: Cancel
+    id: cancel
+    !text: tr('Cancel')
+    @onClick: modules.game_outfit.destroy()
+    width: 48
     anchors.bottom: parent.bottom
     anchors.right: parent.right
-    @onClick: modules.game_outfit.destroy()
-  
   LongButton
-    text: Ok
-    anchors.top: prev.top
-    anchors.right: prev.left
-    margin-right: 8
+    id: ok
+    !text: tr('Ok')
     @onClick: modules.game_outfit.accept()
-
-  LongButton
-    id: test
-    !text: tr('Randomize Colors')
-    !tooltip: tr('Click on it to give your character any random color.')
-    width: 95
-    anchors.top: outfitName.bottom
-    anchors.left: outfitName.left
-    margin-top: 5
-    margin-left: 0
-    @onClick: modules.game_outfit.randomize()
-
-  RotateButton
-    image-clip: 0 0 20 20
-    anchors.top: creaturePanel.top
-    anchors.left: creaturePanel.left
-    @onClick: modules.game_outfit.rotateOutfitRight()
-
-    $pressed:
-      image-clip: 0 20 20 20
-      
-  RotateButton
-    image-clip: 20 0 20 20
-    anchors.top: creaturePanel.top
-    anchors.right: creaturePanel.right
-    @onClick: modules.game_outfit.rotateOutfitLeft()
-
-    $pressed:
-      image-clip: 20 20 20 20
-
-
-  RotateButton
-    image-clip: 0 0 20 20
-    anchors.top: mountPanel.top
-    anchors.left: mountPanel.left
-    @onClick: modules.game_outfit.rotateMountRight()
-
-    $pressed:
-      image-clip: 0 20 20 20
-      
-  RotateButton
-    image-clip: 20 0 20 20
-    anchors.top: mountPanel.top
-    anchors.right: mountPanel.right
-    @onClick: modules.game_outfit.rotateMountLeft()
-
-    $pressed:
-      image-clip: 20 20 20 20
+    width: 48
+    anchors.bottom: parent.bottom
+    anchors.right: cancel.left
+    margin-right: 8

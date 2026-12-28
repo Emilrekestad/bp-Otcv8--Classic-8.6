@@ -82,6 +82,7 @@ function applyLight()
 		end
 
 		overlay.sheet.tiles:destroyChildren()
+		overlay.sheet.me = nil
 
 		if g_game.isOnline() then
 			layout()
@@ -987,7 +988,8 @@ function layout()
 		windowPlaces.console = { left, chatY, math.floor(width / 2) - 46 - left, math.min(184, bottom - chatY - 6) }
 	end
 
-	placeSheet(overlay.sheet, #menuEntries(), 96, 58, left, right, top, bottom)
+	-- three in a row on the smallest phones too, or the tiles get too low for their pictures
+	placeSheet(overlay.sheet, #menuEntries(), right - left < 320 and 88 or 96, 58, left, right, top, bottom)
 	placeSheet(overlay.screen, #OPTIONS + 3, 158, 38, left, right, top, bottom)
 	placeLootBags(left, top, right, bottom - 6)
 	showOpen()
@@ -2383,6 +2385,7 @@ end
 
 -- name, module, function, picture. A module that is not in the client is left out.
 local MENU = {
+	{ "Outfit", "client_mobile", "openOutfit", me = true },
 	{ "My Screen", "client_mobile", "openScreen", "/images/topbuttons/options" },
 	{ "Loot Bags", "client_mobile", "openLootBags", "/images/game/mobile/phone_bag", whole = true },
 	{ "Skills", "game_skills", "toggle", "/modules/game_sidebuttons/buttons/skills", panel = true },
@@ -2427,6 +2430,8 @@ function fillMenu()
 	local tiles = overlay.sheet.tiles
 
 	if tiles:getChildCount() > 0 then
+		dressTile()
+
 		return
 	end
 
@@ -2436,9 +2441,14 @@ function fillMenu()
 		local state = entry.state and entry.state()
 
 		tile.name:setText(entry[1] .. (state and ": " .. state or ""))
-		tile.icon:setImageSource(entry[4])
 
-		if not entry.whole then
+		if entry.me then
+			overlay.sheet.me = g_ui.createWidget("PhoneTileCreature", tile)
+		else
+			tile.icon:setImageSource(entry[4])
+		end
+
+		if not entry.whole and not entry.me then
 			tile.icon:setImageClip({ x = 0, y = 0, width = 20, height = 20 })
 		end
 
@@ -2449,6 +2459,26 @@ function fillMenu()
 			showOpen()
 			modules[entry[2]][entry[3]]()
 		end
+	end
+
+	dressTile()
+end
+
+-- the server answers with the outfit window (game_outfit)
+function openOutfit()
+	g_game.requestOutfit()
+end
+
+-- the Outfit tile shows what you wear now
+function dressTile()
+	local player = g_game.getLocalPlayer()
+
+	if player and overlay.sheet.me then
+		local look = player:getOutfit()
+
+		look.mount = 0
+
+		overlay.sheet.me:setOutfit(look)
 	end
 end
 

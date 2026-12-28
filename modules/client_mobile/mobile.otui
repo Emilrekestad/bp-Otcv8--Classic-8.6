@@ -181,6 +181,14 @@ PhoneTile < PhoneKey
     color: #dfdfdf
     phantom: true
 
+// your own character on the Outfit tile
+PhoneTileCreature < UICreature
+  anchors.horizontalCenter: parent.horizontalCenter
+  anchors.top: parent.top
+  margin: -14 14 0 0
+  size: 52 52
+  phantom: true
+
 PhoneOption < PhoneKey
   Label
     id: name
