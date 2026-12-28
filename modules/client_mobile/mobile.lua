@@ -33,7 +33,7 @@ overlay = nil
 local walkEvent, screenEvent = nil
 local walkTicks = 0
 local trading = nil -- when a trade began, see openTrade
-local open = nil -- "chat", "menu", "screen", "panel" (the side panels of a computer) or nil
+local open = nil -- "chat", "menu", "map", "screen", "panel" (the side panels of a computer) or nil
 local stances = false -- the row of fight modes next to its key
 local currentScale = 1
 local usedPanels = 0
@@ -288,10 +288,14 @@ function init()
 	overlay.status.mana.fill:setBackgroundColor("#3f5fd0")
 	overlay.status.experience.fill:setBackgroundColor("#d0a040")
 	overlay.map.onMouseRelease = function ()
-		modules.game_minimap.toggleFullMap()
+		toggle("map")
 
 		return true
 	end
+	overlay.mapIn.icon:setImageSource("/images/game/mobile/phone_plus")
+	overlay.mapIn.onClick = function () zoomFullMap(1) end
+	overlay.mapOut.icon:setImageSource("/images/game/mobile/phone_minus")
+	overlay.mapOut.onClick = function () zoomFullMap(-1) end
 	overlay.onGeometryChange = function () addEvent(layout) end
 
 	connect(g_game, {
@@ -398,6 +402,7 @@ function offline()
 	walkEvent = nil
 	stopEditing(false)
 	stopAssigning()
+	showFullMap(false)
 	open = nil
 	trading = nil
 	fillPanel()
@@ -627,6 +632,9 @@ end
 -- closed. So every window of the game can be used, also those without a phone
 -- version of their own.
 local WINDOWS = { UIWindow = true, UIMessageBox = true }
+-- These take the size of the screen by themselves and are always a little smaller
+-- than it. A smaller interface would only make them larger again, step by step.
+local FOLLOWS_SCREEN = { storeWindow = true, bazaarWindow = true, characterBazaarWindow = true }
 
 function watchScreen()
 	applyLight()
@@ -657,7 +665,7 @@ function watchScreen()
 
 			windowOpen = true
 
-			if fit < wanted then
+			if fit < wanted and not FOLLOWS_SCREEN[child:getId()] then
 				wanted, largest = fit, child
 			end
 		elseif child:getStyleName() == "BossToast" then
@@ -1156,11 +1164,57 @@ function placeWindows()
 	end
 end
 
+-- The computer's own large map with its marks, over the whole screen. The side panel
+-- it lies in is hidden on a phone, so it never learned where the player is: it opened
+-- with an error, all black. Here it starts where the player stands, each time.
+local FULL_MAP_ZOOM = 1
+
+function zoomFullMap(step)
+	local map = modules.game_minimap.minimapWidget
+
+	map:setZoom(map:getZoom() + step)
+end
+
+function showFullMap(show)
+	local minimap = modules.game_minimap
+
+	for _, id in ipairs({ "mapIn", "mapOut", "mapHint" }) do
+		overlay[id]:setVisible(show)
+	end
+
+	if show == (minimap.fullmapView or false) then
+		return
+	end
+
+	local player = g_game.getLocalPlayer()
+
+	if show then
+		minimap.minimapWidget:setCameraPosition(player:getPosition())
+	end
+
+	minimap.toggleFullMap()
+
+	if not show then
+		return
+	end
+
+	local root = interface().getRootPanel()
+	local bottom = root:getHeight() - inset(3) - 14
+	local right = root:getWidth() - inset(2) - 14
+
+	minimap.minimapWidget:setZoom(FULL_MAP_ZOOM)
+	minimap.minimapWidget:setCameraPosition(player:getPosition())
+	minimap.minimapWidget:setCrossPosition(player:getPosition())
+	place(overlay.mapIn, right - SIDE_KEY, bottom - 2 * SIDE_KEY - 6, SIDE_KEY, SIDE_KEY)
+	place(overlay.mapOut, right - SIDE_KEY, bottom - SIDE_KEY, SIDE_KEY, SIDE_KEY)
+	place(overlay.mapHint, inset(0) + 14, bottom - 34, right - SIDE_KEY - 20 - inset(0) - 14, 34)
+end
+
 -- What is open decides what is shown. The bag leaves everything else where it is.
 function showOpen()
 	local panels = interface().getRootPanel():getChildById("gameRightPanels")
 	local console = interface().getBottomPanel()
-	local panel, chat, sheet = open == "panel", open == "chat", open == "menu" or open == "screen" or open == "loot"
+	local panel, chat, sheet = open == "panel", open == "chat", open == "menu" or open == "screen" or open == "loot" or open == "map"
 	local playing = not panel and not sheet
 
 	panels:setVisible(panel)
@@ -1168,10 +1222,11 @@ function showOpen()
 	overlay.sheet:setVisible(open == "menu")
 	overlay.screen:setVisible(open == "screen")
 	overlay.loot:setVisible(open == "loot")
+	showFullMap(open == "map")
 	-- sideways the side panels take the place of the minimap and the menu key
 	local covered = panel and windowPlaces.panels and windowPlaces.panels[2] == 0
 
-	overlay.map:setVisible(choice("phoneMap") > 1 and not covered)
+	overlay.map:setVisible(choice("phoneMap") > 1 and not covered and open ~= "map")
 
 	if menuX then
 		overlay.menu:setX(math.floor(covered and not isMoved("menu") and windowPlaces.panels[1] - SIDE_KEY - 6 or menuX))

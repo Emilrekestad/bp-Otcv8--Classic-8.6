@@ -577,6 +577,24 @@ UIWidget
       anchors.fill: parent
       margin: 5
 
+  PhoneButton
+    id: mapIn
+    visible: false
+
+  PhoneButton
+    id: mapOut
+    visible: false
+
+  Label
+    id: mapHint
+    !text: tr('Drag to look around. Tap to walk there. The map fills in where you have been.')
+    font: verdana-11px-rounded
+    color: #dfdfdf
+    text-wrap: true
+    text-align: bottomLeft
+    phantom: true
+    visible: false
+
   UIMinimap
     id: map
     size: 84 84
