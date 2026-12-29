@@ -48,6 +48,18 @@
   #loginError:empty { display: none; }
   #loginLinks { display: flex; justify-content: center; gap: 8px; margin: 2px 0 -10px; }
   #login [hidden] { display: none; }
+  /* leaving the game: a bar under the browser's own buttons, and a question in the middle */
+  #stay { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translate(-50%, -140%); box-sizing: border-box; width: min(560px, calc(100vw - 24px)); padding: 14px 20px; border: 2px solid #e0b95a; border-radius: 12px; background: rgba(30, 54, 34, .97); box-shadow: 0 8px 28px rgba(0, 0, 0, .55); color: #f6f1e2; font: 15px/21px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; pointer-events: none; visibility: hidden; transition: transform .16s ease-out, visibility 0s .16s; z-index: 3; }
+  #stay.shown { transform: translate(-50%, 0); visibility: visible; transition: transform .16s ease-out; }
+  #stay b, #leave b { display: block; margin-bottom: 4px; color: #f0cf78; font-size: 19px; line-height: 25px; }
+  #leave { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(8, 16, 10, .7); z-index: 4; }
+  #leave.shown { display: flex; }
+  #leave div { box-sizing: border-box; width: min(380px, 100%); padding: 22px 20px 12px; border: 2px solid #e0b95a; border-radius: 12px; background: rgba(30, 54, 34, .98); box-shadow: 0 8px 28px rgba(0, 0, 0, .55); color: #f6f1e2; font: 16px/23px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; }
+  #leave b { font-size: 22px; line-height: 28px; }
+  #leave p { margin: 0 0 18px; }
+  #leave button { width: 100%; height: 48px; border: 1px solid #8a6a24; border-radius: 8px; background: linear-gradient(#f0cf78, #cf9f3c); color: #2a1f08; font: 600 17px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; touch-action: manipulation; }
+  #leave button + button { height: 44px; margin-top: 4px; border: 0; background: none; color: #f0d1a4; font-weight: 400; font-size: 15px; text-decoration: underline; }
+  #leave :focus-visible { outline: 2px solid #f6f1e2; outline-offset: 1px; }
   #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 </style>
 </head>
@@ -70,6 +82,12 @@
 </form>
 <div id="hint"><span>Full screen: tap Share, then <b>Add to Home Screen</b>, and open the game from there.</span><button type="button" aria-label="Close">&times;</button></div>
 <div id="speed"></div>
+<div id="stay" role="status"><b></b><span></span></div>
+<div id="leave" role="dialog" aria-modal="true" aria-labelledby="leaveTitle"><div>
+  <b id="leaveTitle">Leave the game?</b>
+  <p>You are still playing. In a fight, your character stays in the world and can die.</p>
+  <button type="button">Stay in the game</button><button type="button">Leave</button>
+</div></div>
 <div id="safe"></div>
 <script>
 (function () {
@@ -184,6 +202,8 @@
       // one login for the website and the game, see "the login" below
       loginGo: function () { return takeGo(); },
       loginNews: function () { var news = login.news; login.news = false; return news; },
+      // once, after the full screen ended: the box in Options must say so
+      fullEnded: function () { var ended = fullEnded; fullEnded = false; return ended; },
       loginAsked: function () { return login.asked; },
       loginAccount: function (at) { return login.account.charCodeAt(at) || 0; },
       loginTicket: function (at) { return login.ticket.charCodeAt(at) || 0; },
@@ -192,7 +212,12 @@
       // a picture of the game for a bug report (modules/game_bugreport). A browser wipes
       // the canvas after each frame, so it is taken right after the next one is drawn.
       bugPicture: function (number) { bugPicture = number; return 1; },
-      save: function () { saveSettings(); }
+      save: function () { saveSettings(); },
+      saveAsked: function () { var asked = saveAsked; saveAsked = false; return asked; },
+      // the character in the world, a letter at a time after a 0; see "leaving the game"
+      playing: function (letter) { setPlaying(letter); return 0; },
+      // the character to go back in with after a refresh, 0 at the end
+      goBack: function (at) { return goBack.charCodeAt(at) || 0; }
     },
     postMainLoop: function () {
       if (!bugPicture) return;
@@ -261,6 +286,7 @@
 
   function stop(text) {
     running = false;
+    setPlaying(0);
     saveSettings();
     message.textContent = text + ' ';
     var again = document.createElement('a');
@@ -271,9 +297,157 @@
     document.getElementById('loading').className = '';
   }
 
+  // ---- leaving the game ----
+  // A page cannot change the browser's own question about a refresh, and an iPhone
+  // never asks it. So a bar says it as soon as the mouse goes up to the browser's
+  // buttons, the back button gets a question of our own, and after a refresh the
+  // game goes back in with the same character.
+  var playing = '', leaving = false, fullEnded = false;
+  var stay = document.getElementById('stay'), leave = document.getElementById('leave');
+  var stayTimer = 0;
+  // the character of this tab, if the page was left less than five minutes ago
+  var goBack = (function () {
+    try {
+      var last = JSON.parse(sessionStorage.getItem('playing'));
+      return last && Date.now() - last.time < 300000 ? last.name : '';
+    } catch (e) { return ''; }
+  })();
+  keepPlaying();
+  function keepPlaying() {
+    try {
+      if (playing) sessionStorage.setItem('playing', JSON.stringify({ name: playing, time: Date.now() }));
+      else sessionStorage.removeItem('playing');
+    } catch (e) {}
+  }
+  function setPlaying(letter) {
+    playing = letter ? playing + String.fromCharCode(letter) : '';
+    keepPlaying();
+    if (!letter) return hideStay();
+    // one step in the history, for the back button to take
+    if (!history.state || !history.state.game) history.pushState({ game: true }, '');
+  }
+  function inGame() { return running && !!playing && !leaving; }
+  function showStay(title, text, time) {
+    clearTimeout(stayTimer);
+    stay.firstChild.textContent = title;
+    stay.lastChild.textContent = text;
+    stay.classList.add('shown');
+    if (time) stayTimer = setTimeout(hideStay, time);
+  }
+  function hideStay() {
+    clearTimeout(stayTimer);
+    stay.classList.remove('shown');
+  }
+  function closeLeave() {
+    leave.classList.remove('shown');
+    if (!mobile) canvas.focus();
+  }
+  function watchLeaving() {
+    setInterval(function () { if (playing) keepPlaying(); }, 20000);
+    addEventListener('pagehide', keepPlaying);
+    document.documentElement.addEventListener('mouseleave', function (e) {
+      if (e.clientY > 10 || e.buttons || !inGame() || mobile) return;
+      showStay('You are in the game', 'Do not refresh or close this page. Log out first: Ctrl+Q.');
+    });
+    document.documentElement.addEventListener('mouseenter', hideStay);
+    addEventListener('beforeunload', function (e) {
+      var connected = Module.gameSockets && Object.keys(Module.gameSockets.list).length;
+      if (!running || leaving || !connected) return;
+      e.preventDefault();
+      e.returnValue = true;
+      saveGame();
+      // this runs when the player chose to stay
+      setTimeout(function () { if (inGame()) showStay('You are still in the game', 'Log out before you refresh or close this page.', 4000); }, 300);
+    });
+    addEventListener('popstate', function (e) {
+      if (e.state && e.state.game) return;
+      if (!inGame()) return history.back();
+      history.pushState({ game: true }, '');
+      hideStay();
+      leave.classList.add('shown');
+      leave.querySelector('button').focus();
+    });
+    var buttons = leave.querySelectorAll('button');
+    buttons[0].onclick = closeLeave;
+    buttons[1].onclick = function () {
+      leaving = true;
+      playing = '';
+      keepPlaying();
+      history.go(-2);
+      setTimeout(function () { location.href = '/'; }, 700); // nothing to go back to
+    };
+    leave.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLeave(); });
+    // Full screen on a computer: the game gets Escape and Ctrl+W too, as in the
+    // normal client. Holding Escape leaves the full screen.
+    if (mobile) return;
+    var root = document.documentElement, full = root.requestFullscreen;
+    // At the start the game asks for it with no click yet, and the browser says no: ask
+    // again at the first click or key.
+    if (full) root.requestFullscreen = function () {
+      return full.call(root, { keyboardLock: 'browser' }).catch(function () {
+        ['pointerup', 'keyup'].forEach(function (name) {
+          addEventListener(name, function () { if (!fullEnded && !document.fullscreenElement) full.call(root, { keyboardLock: 'browser' }).catch(function () {}); }, { once: true });
+        });
+      });
+    };
+    document.addEventListener('fullscreenchange', function () {
+      if (!document.fullscreenElement) fullEnded = true;
+      if (!navigator.keyboard || !navigator.keyboard.lock) return;
+      if (document.fullscreenElement) navigator.keyboard.lock().catch(function () {});
+      else navigator.keyboard.unlock();
+    });
+  }
+
   // ---- settings: kept in this browser (IndexedDB) ----
   function saveSettings() {
-    if (Module.FS) Module.FS.syncfs(false, function () {});
+    if (!Module.FS) return;
+    var time = Date.now();
+    Module.FS.syncfs(false, function (error) {
+      if (error) return;
+      savedAt = time;
+      try { localStorage.removeItem(LATE); } catch (e) {}
+    });
+  }
+  // The browser has no patience for IndexedDB when a page goes away. localStorage is
+  // written at once: the files changed since the last save wait there for the next start.
+  var HOME = '/home/web_user', LATE = 'lateFiles', savedAt = 0;
+  function keepLateFiles() {
+    var FS = Module.FS, files = {}, size = 0;
+    (function look(folder) {
+      FS.readdir(folder).forEach(function (name) {
+        if (name === '.' || name === '..') return;
+        var path = folder + '/' + name, stat = FS.stat(path);
+        if (FS.isDir(stat.mode)) return look(path);
+        if (+stat.mtime < savedAt || !/\.(otml|json|otmm)$/.test(name) || size + stat.size > 3e6) return;
+        size += stat.size;
+        var data = FS.readFile(path), text = '';
+        for (var i = 0; i < data.length; i += 8192) text += String.fromCharCode.apply(null, data.subarray(i, i + 8192));
+        files[path] = btoa(text);
+      });
+    })(HOME);
+    try { localStorage.setItem(LATE, JSON.stringify(files)); } catch (e) {}
+  }
+  function takeLateFiles() {
+    try {
+      var files = JSON.parse(localStorage.getItem(LATE)) || {};
+      Object.keys(files).forEach(function (path) {
+        var text = atob(files[path]), data = new Uint8Array(text.length);
+        for (var i = 0; i < text.length; i++) data[i] = text.charCodeAt(i);
+        Module.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+        Module.FS.writeFile(path, data);
+      });
+    } catch (e) { console.warn(e); }
+  }
+  // The normal client writes options, action bars and the map when it closes or logs
+  // out. A page can go at any moment: client_mobile asks all the time if it
+  // must write them now, so run the game until it has asked.
+  var saveAsked = false;
+  function saveGame() {
+    if (!running) return;
+    saveAsked = true;
+    for (var end = performance.now() + 150; saveAsked && performance.now() < end;) Module._web_poll();
+    keepLateFiles();
+    saveSettings();
   }
 
   // ---- the login ----
@@ -450,7 +624,7 @@
     var FS = Module.FS;
     FS.mkdirTree('/home/web_user');
     FS.mount(Module.IDBFS, {}, '/home/web_user');
-    return new Promise(function (resolve) { FS.syncfs(true, function () { resolve(loaded[0]); }); });
+    return new Promise(function (resolve) { FS.syncfs(true, function () { takeLateFiles(); resolve(loaded[0]); }); });
   }).then(function (data) {
     Module.FS.mkdirTree('/game');
     Module.FS.writeFile('/game/data.zip', data, { canOwn: true });
@@ -459,9 +633,10 @@
     running = true;
     canvas.focus();
     setInterval(saveSettings, 20000);
-    addEventListener('pagehide', saveSettings);
+    addEventListener('pagehide', saveGame);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) saveGame(); });
     setInterval(function () { if (running && document.hidden) Module._web_poll(); }, 1000);
-    message.textContent = 'Opening the gates…';
+    message.textContent = goBack ? 'Taking you back to ' + goBack + '…' : 'Opening the gates…';
     // let the page show that before the client takes the processor
     requestAnimationFrame(function () { setTimeout(start, 0); });
   }).catch(function (error) {
@@ -516,6 +691,10 @@
   function listen() {
     var held = 0;
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    // the side buttons of a mouse must not go back in the browser
+    ['mousedown', 'mouseup', 'auxclick'].forEach(function (name) {
+      canvas.addEventListener(name, function (e) { if (e.button > 2) e.preventDefault(); });
+    });
     canvas.addEventListener('pointerdown', function (e) {
       if (!running || e.pointerType === 'touch') return;
       canvas.focus();
@@ -611,7 +790,7 @@
     canvas.addEventListener('touchcancel', panned(2), { passive: false });
 
     addEventListener('keydown', function (e) {
-      if (!running || editorOpen() || loginForm.contains(e.target) || e.isComposing) return;
+      if (!running || editorOpen() || leave.contains(e.target) || loginForm.contains(e.target) || e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') return; // the paste event below
       if (!e.repeat) withText(e.code, function (p) { Module._web_key(1, p, modifiers(e)); });
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) sendText(e.key);
@@ -620,11 +799,11 @@
       e.preventDefault();
     });
     addEventListener('keyup', function (e) {
-      if (!running || editorOpen() || loginForm.contains(e.target)) return;
+      if (!running || editorOpen() || leave.contains(e.target) || loginForm.contains(e.target)) return;
       withText(e.code, function (p) { Module._web_key(0, p, modifiers(e)); });
     });
     addEventListener('paste', function (e) {
-      if (!running || editorOpen() || loginForm.contains(e.target)) return;
+      if (!running || editorOpen() || leave.contains(e.target) || loginForm.contains(e.target)) return;
       withText(e.clipboardData.getData('text'), function (p) { Module._web_clipboard(p); });
       ['KeyV'].forEach(function (code) {
         withText(code, function (p) { Module._web_key(1, p, 1); });
@@ -633,9 +812,7 @@
     });
     addEventListener('blur', function () { if (running) Module._web_focus(0); });
     addEventListener('focus', function () { if (running) Module._web_focus(1); });
-    addEventListener('beforeunload', function (e) {
-      if (running && Module.gameSockets && Object.keys(Module.gameSockets.list).length) e.preventDefault();
-    });
+    watchLeaving();
   }
 
   // ---- phones: the keyboard ----

@@ -181,6 +181,7 @@ end
 -- player's own account and password.
 local LOGIN_EVENT = 250
 local loginEvent = nil
+local wentBack = false
 local endTicketLogin = nil -- puts the login window back as it was
 
 local function pageText(name)
@@ -197,6 +198,38 @@ local function pageText(name)
 	end
 
 	return table.concat(letters)
+end
+
+-- The page was refreshed or thrown away by the phone in the middle of the game: go
+-- straight back in with the same character, once. It may stand in a fight.
+local function goBackIn()
+	local name = not wentBack and pageText("goBack") or ""
+	wentBack = true
+
+	if #name == 0 then
+		return
+	end
+
+	local tries = 0
+	local event = nil
+
+	CharacterList.preselect = { name = name }
+	event = cycleEvent(function ()
+		tries = tries + 1
+
+		if CharacterList.isVisible() then
+			removeEvent(event)
+
+			local window = g_ui.getRootWidget():getChildById("charactersWindow")
+			local focused = window and window:getChildById("characters"):getFocusedChild()
+
+			if focused and focused.characterName == name then
+				CharacterList.doLogin()
+			end
+		elseif tries > 100 then
+			removeEvent(event)
+		end
+	end, 100)
 end
 
 local function ticketLogin()
@@ -242,9 +275,14 @@ local function ticketLogin()
 
 	EnterGame.doLogin(pageText("loginAccount"), pageText("loginTicket"))
 	putBack()
+	goBackIn()
 end
 
 function watchLogin()
+	if webCall("fullEnded", 0) == 1 and modules.client_options.getOption("fullscreen") then
+		modules.client_options.setOption("fullscreen", false)
+	end
+
 	if webCall("loginGo", 0) == 1 then
 		ticketLogin()
 	end
@@ -255,7 +293,63 @@ function watchLogin()
 	end
 end
 
+-- The page wants to know who is in the world: it warns before a refresh, and brings the
+-- same character back after one.
+local function tellPage()
+	webCall("playing", 0)
+
+	if g_game.isOnline() and not G.castWatch then
+		for letter in g_game.getCharacterName():gmatch(".") do
+			webCall("playing", letter:byte())
+		end
+	end
+end
+
+-- The normal client writes the options and more when it closes, and action bars and the
+-- map when you log out. A page never closes in that way, so everything a player changed
+-- was gone after a refresh. The page asks for it when it goes away, and it is
+-- done now and then, the large map rarely.
+local ASK_EVENT = 50
+local SAVE_EVENT = 30000
+local MAP_EVENT = 600000
+local askEvent, saveEvent, mapEvent = nil
+
+local function saveGame(withMap)
+	if g_game.isOnline() and not G.castWatch then
+		for _, name in ipairs({ "game_actionbar", "game_topbar", "game_interface", "game_console", "game_viplist" }) do
+			local module = modules[name]
+			local save = module and (module.saveVipInfo or module.save)
+
+			if save then
+				pcall(save)
+			end
+		end
+
+		if withMap and modules.game_minimap then
+			pcall(modules.game_minimap.saveMap)
+		end
+	end
+
+	g_settings.save()
+end
+
+local function saveNow()
+	saveGame(true)
+end
+
 function init()
+	if webCall then
+		connect(g_game, { onGameStart = tellPage, onGameEnd = tellPage })
+
+		askEvent = cycleEvent(function ()
+			if webCall("saveAsked", 0) == 1 then
+				saveNow()
+			end
+		end, ASK_EVENT)
+		saveEvent = cycleEvent(function () saveGame(false) end, SAVE_EVENT)
+		mapEvent = cycleEvent(saveNow, MAP_EVENT)
+	end
+
 	-- without a seed the random numbers are the same at every start (Randomise in the outfit window)
 	math.randomseed(os.time())
 
@@ -334,6 +428,13 @@ function init()
 end
 
 function terminate()
+	if webCall then
+		disconnect(g_game, { onGameStart = tellPage, onGameEnd = tellPage })
+		removeEvent(askEvent)
+		removeEvent(saveEvent)
+		removeEvent(mapEvent)
+	end
+
 	if not g_app.isMobile() then
 		disconnect(g_game, { onGameStart = focusChat })
 		removeEvent(loginEvent)
