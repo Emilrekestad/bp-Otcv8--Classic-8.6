@@ -43,7 +43,7 @@ WebWindow::WebWindow()
         m_codeMap["Numpad" + std::to_string(i)] = (Fw::Key)(Fw::KeyNumpad0 + i);
     }
     for (int i = 0; i < 12; ++i)
-        m_codeMap["F" + std::to_string(i + 1)] = (Fw::Key)(Fw::KeyF1 + i);
+        m_codeMap["F" + std::to_string(i + 1)] = (Fw::Key)(i < 5 ? Fw::KeyF1 + i : Fw::KeyF6 + i - 5); // no key 133: F6 is 134
 }
 
 void WebWindow::init()

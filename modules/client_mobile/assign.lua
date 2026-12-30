@@ -57,7 +57,9 @@ local function likelyUse(thing)
 	local position = thing:getPosition()
 	local worn = position and position.x == 65535 and position.y < 64
 
-	if thing:isMultiUse() then
+	if ItemsDatabase.isHotkeyPotion(thing:getId()) then
+		return "useSelf"
+	elseif thing:isMultiUse() then
 		return "useCross"
 	elseif worn or not thing:isStackable() and not thing:isUsable() then
 		return "equip"
@@ -67,6 +69,7 @@ local function likelyUse(thing)
 end
 
 local DONE = {
+	useSelf = "It is on the key. Tap the key to drink it.",
 	useCross = "It is on the key. Tap the key, then the target.",
 	equip = "It is on the key. Tap the key to put it on or take it off.",
 	use = "It is on the key. Tap the key to use it."
