@@ -829,6 +829,7 @@ function watchScreen()
 		end
 
 		placeCursedTag()
+		placeDecorations()
 		placeNotice()
 		updateTargets()
 		updateLines()
@@ -1245,6 +1246,32 @@ function placeNotice()
 		notice.noticeBadge:setMarginLeft(tight and 4 or 10)
 		notice.noticeTitle:setMarginLeft(tight and 4 or 10)
 		notice.noticeOpen:setWidth(tight and 54 or 66)
+	end
+end
+
+-- The Decoration Box opens in the middle, right over the character and the square
+-- where a thing lands. It goes to the top of an upright phone and to the left of a lying one.
+function placeDecorations()
+	local root = g_ui.getRootWidget()
+	local window = root:getChildById("decorationWindow")
+
+	if not window then
+		return
+	end
+
+	local way = window:isVisible() and (root:getHeight() > root:getWidth() and "upright" or "lying") or nil
+
+	if window.phoneWay == way then
+		return
+	end
+
+	window.phoneWay = way
+
+	if way then
+		local width, height = root:getWidth() - window:getWidth(), root:getHeight() - window:getHeight()
+
+		window:breakAnchors()
+		window:setPosition(way == "upright" and { x = math.floor(width / 2), y = 6 } or { x = 6, y = math.floor(height / 2) })
 	end
 end
 
